@@ -55,13 +55,27 @@ Map
   >  stairs down                   *  the crown
 
 Sleeping enemies wake when you get close; stealth helps. Hit a sleeper and it loses its first turn.
-Enemies that escape your sight stop chasing. Fleeing a battle freezes them for three turns."""
+Awake enemies chase you until you are about 12 steps away. Fleeing a battle freezes them for three turns."""
 
 
 def paint(ch, code):
     if dc.NO_COLOR or not code:
         return ch
     return f"\033[{code}m{ch}\033[0m"
+
+
+def flush_keys():
+    """Drop key presses still waiting (e.g. a held arrow key) so they don't leak into prompts."""
+    try:
+        if os.name == "nt":
+            import msvcrt
+            while msvcrt.kbhit():
+                msvcrt.getwch()
+        elif sys.stdin.isatty():
+            import termios
+            termios.tcflush(sys.stdin, termios.TCIFLUSH)
+    except Exception:
+        pass
 
 
 def read_key():
@@ -335,6 +349,7 @@ class Run:
     def leave_screen(self):
         sys.stdout.write("\033[0m\033[2J\033[H\033[?25h")
         sys.stdout.flush()
+        flush_keys()
 
     def msg(self, text, style=""):
         self.log = (self.log + [(text, style)])[-4:]
@@ -866,7 +881,7 @@ class Run:
         if self.grace == 0:
             for m in list(f.mobs):
                 if MOBS[m.kind][2] == "still":
-                    if max(abs(m.x - self.px), abs(m.y - self.py)) <= 2:
+                    if max(abs(m.x - self.px), abs(m.y - self.py)) <= 2 and (m.x, m.y) in self.vis:
                         self.engage(m)
                         return
                 elif not m.asleep and abs(m.x - self.px) + abs(m.y - self.py) == 1:

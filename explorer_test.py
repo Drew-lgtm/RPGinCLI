@@ -114,7 +114,8 @@ def play(seed, diff, start_floor=1):
     g.player.base_ac = c["ac"]
     state["g"] = g
     if rng.random() < 0.7:
-        g.recruit(rng.choice(["mira", "tolm", "grik"]))
+        with redirect_stdout(io.StringIO()):
+            g.recruit(rng.choice(["mira", "tolm", "grik"]))
     run = ex.Run(g, start_floor, seed=seed)
     steps = {"n": 0}
 
