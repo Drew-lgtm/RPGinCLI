@@ -54,6 +54,9 @@ Map
   $  gold   !  healing draught   =  chest   &  shrine (full heal)   ?  a stranger
   >  stairs down                   *  the crown
 
+Dice: a natural 20 on a skill check gives Inspiration (max 3), which lets you reroll a failed
+check. A natural 1 costs 2 focus. In battle a natural 20 is a critical hit and a natural 1 a fumble.
+
 Sleeping enemies wake when you get close; stealth helps. Hit a sleeper and it loses its first turn.
 Awake enemies chase you until you are about 12 steps away. Fleeing a battle freezes them for three turns."""
 
@@ -368,6 +371,8 @@ class Run:
                  (f"Potions {g.inv.get('potion', 0)}  Keys {g.flags.get('keys', 0)}", "")]
         if g.inv.get("tonic", 0) or g.inv.get("bomb", 0):
             panel.append((f"Tonic {g.inv.get('tonic', 0)}  Bomb {g.inv.get('bomb', 0)}", ""))
+        if g.flags.get("inspiration"):
+            panel.append((f"Inspiration {'*' * g.flags['inspiration']}", "1;33"))
         panel.append(("", ""))
         if comp:
             panel += [(comp.name[:17], "36"), (f"HP {comp.hp}/{comp.max_hp}", "32"), (self.bar(comp.hp, comp.max_hp), "32")]
@@ -463,12 +468,22 @@ class Run:
         return next((m for m in self.f.mobs if m.x == x and m.y == y), None)
 
     def roll(self, skill, target):
-        bonus = self.g.skill_bonus(skill)
-        r = dc.d20()
-        ok = r == 20 or (r != 1 and r + bonus >= target)
-        self.msg(f"[{skill.title()} DC {target}: {r}{bonus:+d} = {r + bonus} - {'success' if ok else 'failure'}]",
-                 "32" if ok else "31")
-        return ok
+        g = self.g
+        bonus = g.skill_bonus(skill)
+        while True:
+            r = dc.d20()
+            ok = r == 20 or (r != 1 and r + bonus >= target)
+            verdict = "CRITICAL SUCCESS" if r == 20 else "CRITICAL FAILURE" if r == 1 else \
+                "success" if ok else "failure"
+            self.msg(f"[{skill.title()} DC {target}: {r}{bonus:+d} = {r + bonus} - {verdict}]", "32" if ok else "31")
+            if r == 20:
+                self.msg(g.crit_success(), "1;33")
+            elif r == 1:
+                self.msg(g.crit_failure(), "1;31")
+            n = g.flags.get("inspiration", 0)
+            if ok or not n or not self.ask_yes(f"Spend Inspiration ({n} left) to reroll? (y/n)"):
+                return ok
+            g.flags["inspiration"] = n - 1
 
     # -- main loop
     def play(self):

@@ -50,6 +50,10 @@ python explorer.py
 - Six chapters, from the town of Greywater down to the Drowned King, with several endings.
 - **Companions:** Mira the ranger, Brother Tolm the healer, or Grik the goblin. Each fights in their own way and has a scene at camp.
 - **Skill checks:** a d20 against a DC, with your bonus shown before you choose. Many fights can be talked, sneaked or scared away, and that gives the same XP.
+- **Critical success and failure:**
+  - **Skill checks:** a natural 20 is a critical success and gives you Inspiration (up to 3), which you can spend to reroll a failed check. A natural 1 is a critical failure and costs 2 focus.
+  - **Attacks:** a natural 20 is a critical hit. A natural 1 is a fumble: you're left exposed, lose focus, hit an ally or hurt yourself. Enemies fumble too.
+  - **Saving throws:** a natural 20 always resists and a natural 1 always fails.
 - **Combat:** turn-based d20 fights with initiative, AC, advantage/disadvantage, criticals, saving throws, focus-cost abilities, and status effects (burn, poison, stun, charm, weaken...).
 - **Your choices carry forward.** For example, the signet you get on the road, a name you read on a tomb, or the old man you help can change the final boss fight.
 - **Autosave** at the start of every chapter. If you die, choose Continue to retry that chapter.
@@ -57,4 +61,5 @@ python explorer.py
 ## Dev scripts
 
 - `python playtest.py 300`: plays 300 games with random input and checks that nothing crashes.
+- `python crit_test.py`: checks the natural 20 / natural 1 rules.
 - `python balance.py 150`: a simple bot plays each difficulty and reports win rates by class.

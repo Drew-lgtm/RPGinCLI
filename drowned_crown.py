@@ -172,6 +172,7 @@ STATUS_TEXT = {
     "weak": "weakened (deals half damage)", "deadeye": "marked for death (next hit is critical)",
     "lucky": "feeling lucky (advantage on attacks)", "charmed": "charmed (skips turns until hurt)",
     "blind": "blinded (disadvantage on attacks)",
+    "exposed": "exposed (attacks against it have advantage)",
 }
 
 # --------------------------------------------------------------- abilities ---
@@ -422,6 +423,7 @@ ITEMS = {
     "bomb": dict(name="Fire bomb", price=25, desc="2d6 fire to every foe (DEX save half)."),
 }
 
+MAX_INSPIRATION = 3
 XP_LEVELS = [0, 60, 160, 320, 520]
 MAX_LEVEL = 5
 
@@ -502,9 +504,11 @@ class Battle:
         return 8 + u.prof + u.m(stat)
 
     def save(self, t, stat, dc):
-        r = d20() + t.m(stat) + (t.prof if "boss" in t.tags else 0)
-        ok = r >= dc
-        say(f"    {t.name} {stat} save: {r} vs DC {dc} - {'resisted' if ok else 'failed'}", "d")
+        die = d20()
+        r = die + t.m(stat) + (t.prof if "boss" in t.tags else 0)
+        ok = die == 20 or (die != 1 and r >= dc)
+        note = " (natural 20)" if die == 20 else " (natural 1)" if die == 1 else ""
+        say(f"    {t.name} {stat} save: {r} vs DC {dc}{note} - {'resisted' if ok else 'failed'}", "d")
         return ok
 
     def add_status(self, t, s, turns):
@@ -552,7 +556,7 @@ class Battle:
         dice = dice or a.weapon[1]
         stat = stat or a.weapon[2]
         adv += ("lucky" in a.status) - ("blind" in a.status) - ("veil" in t.status)
-        adv += ("stun" in t.status or "charmed" in t.status)
+        adv += ("stun" in t.status or "charmed" in t.status or "exposed" in t.status)
         adv = max(-1, min(1, adv))
         sure = "deadeye" in a.status
         tag = " with advantage" if adv > 0 else " with disadvantage" if adv < 0 else ""
@@ -569,7 +573,11 @@ class Battle:
             say(f"  {a.name} misses... but luck intervenes. Reroll!", "y")
             r, crit, hit = swing()
         if not hit:
-            say(f"  {a.name} {verb} {t.name}{tag}: {r}{bonus:+d} = {r + bonus} vs AC {t.ac} - miss.")
+            if r == 1:
+                say(f"  {a.name} {verb} {t.name}{tag}: NATURAL 1!", "r" if a.side == "hero" else "g")
+                self.fumble(a)
+            else:
+                say(f"  {a.name} {verb} {t.name}{tag}: {r}{bonus:+d} = {r + bonus} vs AC {t.ac} - miss.")
             return 0
         if sure:
             del a.status["deadeye"]
@@ -577,9 +585,32 @@ class Battle:
         if crit:
             dmg += roll(dice) + (roll(extra) if extra else 0)
         dmg += max(0, a.m(stat)) + (a.dmg_bonus if dice == a.weapon[1] else 0)
-        say(f"  {a.name} {verb} {t.name}{tag}: {r}{bonus:+d} = {r + bonus} - "
-            + ("CRITICAL HIT!" if crit else "hit."), "y" if crit else None)
+        verdict = "NATURAL 20! CRITICAL HIT!" if crit and r == 20 else "CRITICAL HIT!" if crit else "hit."
+        say(f"  {a.name} {verb} {t.name}{tag}: {r}{bonus:+d} = {r + bonus} - {verdict}", "y" if crit else None)
         return self.damage(a, t, dmg, kind)
+
+    def fumble(self, a):
+        """Natural 1 on an attack. Self and friendly-fire damage never knocks anyone out."""
+        c = "r" if a.side == "hero" else "g"
+        others = [x for x in self.allies(a) if x is not a]
+        kind = random.randint(1, 4)
+        if kind == 2 and not a.focus:
+            kind = 1
+        if kind == 3 and not others:
+            kind = 4
+        if kind == 1:
+            say(f"  FUMBLE! {a.name} overreaches and is left wide open.", c)
+            self.add_status(a, "exposed", 1)
+        elif kind == 2:
+            a.focus -= 1
+            say(f"  FUMBLE! {a.name} loses concentration (-1 focus).", c)
+        else:
+            victim = random.choice(others) if kind == 3 else a
+            amount = min(roll("1d4"), victim.hp - 1)
+            victim.hp -= amount
+            what = f"catches {victim.name} by accident" if kind == 3 else "hurts themself"
+            say(f"  FUMBLE! {a.name}'s wild attack {what}: {amount} damage. "
+                f"({victim.hp}/{victim.max_hp})", c)
 
     def area(self, u, t, dice, stat, save_stat, kind=""):
         """Damage with a save for half. Returns True if the target saved."""
@@ -927,11 +958,38 @@ class Game:
 
     def check(self, skill, dc, adv=0):
         bonus = self.skill_bonus(skill)
-        r = d20(adv)
-        ok = r == 20 or (r != 1 and r + bonus >= dc)
-        say(f"  [{skill.title()} DC {dc}: rolled {r}{bonus:+d} = {r + bonus} - {'SUCCESS' if ok else 'FAILURE'}]",
-            "g" if ok else "r")
-        return ok
+        while True:
+            r = d20(adv)
+            ok = r == 20 or (r != 1 and r + bonus >= dc)
+            verdict = "CRITICAL SUCCESS" if r == 20 else "CRITICAL FAILURE" if r == 1 else \
+                "SUCCESS" if ok else "FAILURE"
+            say(f"  [{skill.title()} DC {dc}: rolled {r}{bonus:+d} = {r + bonus} - {verdict}]", "g" if ok else "r")
+            if r == 20:
+                say("  " + self.crit_success(), "y")
+            elif r == 1:
+                say("  " + self.crit_failure(), "r")
+            if ok or not self.flags.get("inspiration"):
+                return ok
+            if choose([f"Spend Inspiration to reroll ({self.flags['inspiration']} left)", "Accept the failure"],
+                      "Inspiration") == 1:
+                return ok
+            self.flags["inspiration"] -= 1
+
+    def crit_success(self):
+        """Natural 20 on a skill check: gain Inspiration (max 3), spendable to reroll a failed check."""
+        n = self.flags.get("inspiration", 0)
+        if n >= MAX_INSPIRATION:
+            self.player.focus = min(self.player.max_focus, self.player.focus + 2)
+            return "Natural 20! You are already brimming with Inspiration, so you regain 2 focus instead."
+        self.flags["inspiration"] = n + 1
+        return f"Natural 20! You gain Inspiration ({n + 1}/{MAX_INSPIRATION}): spend it to reroll a failed check."
+
+    def crit_failure(self):
+        """Natural 1 on a skill check: it rattles you and costs 2 focus."""
+        p = self.player
+        lost = min(2, p.focus)
+        p.focus -= lost
+        return f"Natural 1! It goes embarrassingly wrong, and it rattles you (-{lost} focus)."
 
     def gain_xp(self, amount):
         p = self.player
@@ -1175,6 +1233,8 @@ class Game:
         if traits:
             say(f"  Traits: {', '.join(traits)}")
         say(f"  Pack: " + ", ".join(f"{ITEMS[k]['name']} x{v}" for k, v in self.inv.items() if v) or "  Pack: empty")
+        if self.flags.get("inspiration"):
+            say(f"  Inspiration: {self.flags['inspiration']}/{MAX_INSPIRATION} (reroll a failed skill check)")
         if self.companion:
             say(f"  Companion: {self.companion.name} (HP {self.companion.hp}/{self.companion.max_hp})")
 
@@ -1794,7 +1854,12 @@ class Game:
 HELP = """How to play:
 - Pick options by typing their number and pressing Enter.
 - Purple [Skill DC x, +y] options are skill checks: d20 + your bonus must reach the DC.
-  Trained skills add your proficiency bonus. A natural 20 always succeeds, a 1 always fails.
+  Trained skills add your proficiency bonus.
+- Natural 20 on a skill check: critical success and you gain Inspiration (max 3). Spend it to reroll
+  a failed check. Natural 1: critical failure, you lose 2 focus.
+- Natural 20 on an attack is a critical hit (double dice). Natural 1 is a fumble: you are left
+  exposed, lose focus, hit an ally or hurt yourself. Enemies fumble too.
+- Saving throws: a natural 20 always resists, a natural 1 always fails.
 - Combat is turn-based. Attacks roll d20 + ability modifier + proficiency against the target's AC.
   Abilities cost focus. Defending gives +2 AC and 1 focus. You regain half your focus after each fight.
 - Advantage means rolling two d20s and keeping the higher; disadvantage keeps the lower.
