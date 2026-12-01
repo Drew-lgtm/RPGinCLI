@@ -2,3 +2,4 @@ __pycache__/
 *.pyc
 savegame.json
 *-save.json
+explorer-save.json

@@ -9,6 +9,28 @@ python drowned_crown.py
 python drowned_crown.py --seed 42   # same dice every time
 ```
 
+## Explorer mode (map view)
+
+The same heroes on a map made only of characters, a bit like Bit Heroes or Bit Adventures but in your terminal.
+
+```
+python explorer.py
+```
+
+- You are `@`, enemies are letters (`w` wolf, `b` bandit, `s` skeleton, `t` thrall, `G` ghoul, `R` Rourke, `V` Vell, `K` the king), walls are `#`, water is `~`.
+- Walk with the arrow keys or WASD. Bump into an enemy to start the turn-based battle, so your class, abilities and talents work as in the story game.
+- Five floors, with new random layouts on every run, ending with a boss fight against Morvane.
+- Obstacles and objects:
+  - Doors: `+` opens when you bump it, `L` needs a key (`k`) or an Athletics check.
+  - Rubble `%` seals a hidden vault.
+  - Hidden traps `^` can be spotted with Perception.
+  - Water `~` can't be crossed.
+  - `=` chests, `&` shrines, `?` strangers.
+- Sleeping enemies (dim letters) wake when you get close. Stealth helps, and hitting a sleeper makes it lose its first turn.
+- Your companion follows you and fights beside you. Choices from the story (freeing Vell, taking Rourke's signet) change the boss fight and the ending.
+- Autosave at the start of each floor. The map needs a terminal of at least 80x24.
+- `python explorer_test.py` checks that levels are solvable and that a bot can finish whole runs.
+
 ## Build your hero
 
 - **Origins:** Human, Wood Elf, Dwarf, Tiefling, Half-Orc. Each gives ability bonuses and a trait (fire resistance, Relentless, keen senses...).
