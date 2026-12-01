@@ -100,16 +100,26 @@ def read_key():
     old = termios.tcgetattr(fd)
     try:
         tty.setcbreak(fd)
-        ch = sys.stdin.read(1)
-        if ch == "":
+        # Read raw bytes from the file descriptor: sys.stdin's buffer would swallow the rest of an
+        # arrow-key sequence (ESC [ C) and select() would then report nothing left to read.
+        data = os.read(fd, 1)
+        if not data:
             raise EOFError
-        if ch == "\x1b":
-            if select.select([sys.stdin], [], [], 0.03)[0]:
-                return {"[A": "up", "[B": "down", "[D": "left", "[C": "right"}.get(sys.stdin.read(2), "")
-            return "esc"
+        if data == b"\x1b":
+            while len(data) < 3 and select.select([fd], [], [], 0.05)[0]:
+                data += os.read(fd, 1)
+            if len(data) == 3 and data[1:2] in (b"[", b"O"):
+                return {b"A": "up", b"B": "down", b"D": "left", b"C": "right"}.get(data[2:], "")
+            return "esc" if len(data) == 1 else ""
+        if data[0] >= 0x80:
+            while select.select([fd], [], [], 0)[0] and len(data) < 4:
+                data += os.read(fd, 1)
+        ch = data.decode("utf-8", "replace")
     finally:
         termios.tcsetattr(fd, termios.TCSADRAIN, old)
-    return ch.lower()
+    if ch == "\x03":
+        raise KeyboardInterrupt
+    return "enter" if ch in ("\r", "\n") else ch.lower()
 
 
 # ------------------------------------------------------------ level building ---

@@ -2,11 +2,12 @@
 
 A small command-line RPG inspired by Baldur's Gate. You build a hero, pick up a companion, get past trouble by talking, sneaking or fighting, and decide what happens to a dead king's crown.
 
-Pure Python 3, no dependencies.
+Pure Python 3, no dependencies. Runs on Windows, Linux and macOS.
 
 ```
-python drowned_crown.py
-python drowned_crown.py --seed 42   # same dice every time
+python drowned_crown.py              # Windows
+python3 drowned_crown.py             # Linux / macOS
+python drowned_crown.py --seed 42    # same dice every time
 ```
 
 ## Explorer mode (map view)
@@ -62,4 +63,5 @@ python explorer.py
 
 - `python playtest.py 300`: plays 300 games with random input and checks that nothing crashes.
 - `python crit_test.py`: checks the natural 20 / natural 1 rules.
+- `python3 pty_test.py` (Linux/macOS only): plays the map mode in a real pseudo-terminal and checks that the arrow keys and WASD move the hero.
 - `python balance.py 150`: a simple bot plays each difficulty and reports win rates by class.
