@@ -51,7 +51,7 @@ python explorer.py
 
 - Six chapters, from the town of Greywater down to the Drowned King, with several endings.
 - **Companions:** Mira the ranger, Brother Tolm the healer, or Grik the goblin. Each fights in their own way and has a scene at camp.
-- **Skill checks:** a d20 against a DC, with your bonus shown before you choose. Many fights can be talked, sneaked or scared away, and that gives the same XP.
+- **Skill checks:** a d20 against a DC. Each option shows your chance of success before you choose, for example `[Persuasion DC 14, 45%]`. Many fights can be talked, sneaked or scared away, and that gives the same XP.
 - **Critical success and failure:**
   - **Skill checks:** a natural 20 is a critical success and gives you Inspiration (up to 3), which you can spend to reroll a failed check. A natural 1 is a critical failure and costs 2 focus.
   - **Attacks:** a natural 20 is a critical hit. A natural 1 is a fumble: you're left exposed, lose focus, hit an ally or hurt yourself. Enemies fumble too.
