@@ -110,9 +110,15 @@ def pause():
     ask("  (press Enter) ")
 
 
+HUD = None  # set to a function returning the party status line; shown above menus outside battle
+
+
 def choose(options, prompt="Choose", hang=0):
     """Numbered menu. Long options wrap; `hang` indents continuation lines further (e.g. to a
     description column)."""
+    status = HUD() if HUD else None
+    if status:
+        print(status)
     for i, o in enumerate(options, 1):
         prefix = f"  {i}. " if len(options) < 10 else f"  {i:>2}. "
         lines = wrap(prefix + o, WIDTH, len(prefix) + hang)
@@ -752,6 +758,15 @@ class Battle:
                 del u.status[s]
 
     def run(self):
+        """The battle screen shows its own HP bars, so the menu status line is off meanwhile."""
+        global HUD
+        saved, HUD = HUD, None
+        try:
+            return self._run()
+        finally:
+            HUD = saved
+
+    def _run(self):
         for u in self.units:
             u.status, u.used, u.turns = {}, [], 0
         self.order = sorted(self.units, key=lambda x: d20() + x.m("DEX"), reverse=True)
@@ -1032,6 +1047,29 @@ class Game:
         g.gold, g.inv, g.flags = d["gold"], d["inv"], d["flags"]
         g.chapter, g.difficulty = d["chapter"], d["difficulty"]
         return g
+
+    def hud(self):
+        """One-line party status: HP bars, focus, gold, potions, Inspiration."""
+        p = self.player
+        if p is None:
+            return None
+        def hp(u):
+            frac = max(u.hp, 0) / max(u.max_hp, 1)
+            return col(f"{u.hp}/{u.max_hp}", "g" if frac > 0.6 else "y" if frac > 0.3 else "r")
+
+        parts = [f"{p.name[:12]} HP {bar(p.hp, p.max_hp, 8)} {hp(p)}",
+                 col(f"Focus {p.focus}/{p.max_focus}", "b"),
+                 f"Potions {self.inv.get('potion', 0)}",
+                 col(f"Gold {self.gold}", "y")]
+        if self.flags.get("inspiration"):
+            parts.append(col("Insp " + "*" * self.flags["inspiration"], "y"))
+        c = self.companion
+        if c:
+            short = c.name.split()[-1] if c.name.startswith("Brother") else c.name.split()[0]
+            parts.insert(1, f"{short} {hp(c)}")
+        while vlen("> " + "  ".join(parts)) > WIDTH and len(parts) > 3:
+            parts.pop()
+        return col("> ", "d") + "  ".join(parts)
 
     def comp_is(self, key):
         return bool(self.companion) and ("companion:" + key) in self.companion.tags
@@ -1397,6 +1435,8 @@ class Game:
     def play(self):
         chapters = [self.ch_town, self.ch_road, self.ch_camp, self.ch_crypt, self.ch_sanctum,
                     self.ch_boss, self.ch_epilogue]
+        global HUD
+        HUD = self.hud
         while self.chapter < len(chapters):
             self.save()
             chapters[self.chapter]()
@@ -2025,9 +2065,11 @@ HELP = """How to play:
 
 
 def main():
+    global HUD
     if "--seed" in sys.argv:
         random.seed(int(sys.argv[sys.argv.index("--seed") + 1]))
     while True:
+        HUD = None
         title("THE DROWNED CROWN")
         say("A small tale of a black river, a dead king and the choices you make.".center(WIDTH), "d")
         print()

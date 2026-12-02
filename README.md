@@ -58,6 +58,7 @@ python explorer.py
   - **Saving throws:** a natural 20 always resists and a natural 1 always fails.
 - **Combat:** turn-based d20 fights with initiative, AC, advantage/disadvantage, criticals, saving throws, focus-cost abilities, and status effects (burn, poison, stun, charm, weaken...).
 - **Your choices carry forward.** For example, the signet you get on the road, a name you read on a tomb, or the old man you help can change the final boss fight.
+- **Status line** above every choice outside battle: your HP bar, your companion's HP, focus, potions and gold.
 - **Autosave** at the start of every chapter. If you die, choose Continue to retry that chapter.
 
 ## Dev scripts

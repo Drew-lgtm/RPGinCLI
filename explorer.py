@@ -432,7 +432,12 @@ class Run:
 
     def render(self):
         g, p, f = self.g, self.g.player, self.f
-        frame = [paint(f" THE DROWNED CROWN - Floor {self.floor}/{FLOORS}: {f.name}".ljust(79), "1")]
+        left = f" Floor {self.floor}/{FLOORS}: {f.name}"
+        frac = max(p.hp, 0) / max(p.max_hp, 1)
+        hp_style = "1;32" if frac > 0.6 else "1;33" if frac > 0.3 else "1;31"
+        n = round(frac * 10)
+        right = f"HP [{'#' * n}{'-' * (10 - n)}] {max(p.hp, 0)}/{p.max_hp} "
+        frame = [paint(left.ljust(79 - len(right)), "1") + paint(right, hp_style)]
         comp = g.companion
         panel = [(p.name[:17], "1"), (f"L{p.level} {p.cls}"[:17], ""),
                  (f"HP {max(p.hp, 0)}/{p.max_hp}", "32"), (self.bar(p.hp, p.max_hp), "32"),
@@ -560,6 +565,7 @@ class Run:
 
     # -- main loop
     def play(self):
+        dc.HUD = self.g.hud
         self.enter_screen()
         try:
             while not self.done:
@@ -1021,6 +1027,7 @@ def pick_companion(g):
 
 def main():
     while True:
+        dc.HUD = None
         dc.title("THE DROWNED CROWN - EXPLORER")
         dc.say("Five floors under the black river. Walk, fight, and find the crown.".center(dc.WIDTH), "d")
         print()

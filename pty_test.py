@@ -79,8 +79,22 @@ def main():
                 screen = send(k)
                 after = hero_pos(screen)
                 if after is None:
-                    problems.append(f"{label}: the map disappeared (a stray key opened a menu?)")
-                    break
+                    plain = re.sub(r"\x1b\[[0-9;?]*[A-Za-z]", "", screen)
+                    if "Ability scores" in plain or "Arrow keys / WASD" in plain:
+                        problems.append(f"{label}: a stray key opened the character sheet or help")
+                        break
+                    # Walked into something real (a stranger, a battle...): leave it and carry on.
+                    for _ in range(40):
+                        menu = re.findall(r"\[1-(\d+)\]>", plain)
+                        screen = send((menu[-1] if menu else "") + "\r")
+                        plain = re.sub(r"\x1b\[[0-9;?]*[A-Za-z]", "", screen)
+                        after = hero_pos(screen)
+                        if after:
+                            break
+                    if after is None:
+                        problems.append(f"{label}: could not get back to the map")
+                        break
+                    continue
                 step = (after[0] - before[0], after[1] - before[1])
                 if step == expect[direction]:
                     moved_ok.add(label)
