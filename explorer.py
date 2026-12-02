@@ -35,6 +35,16 @@ MOBS = {"wolf": ("w", "33", "fast"), "bandit": ("b", "31", "normal"), "archer": 
         "thrall": ("t", "32", "slow"), "ghoul": ("G", "35", "normal"),
         "vell": ("V", "1;36", "still"), "morvane": ("K", "1;35", "still")}
 COMPANION_GLYPH = {"mira": "M", "tolm": "T", "grik": "g"}
+MOB_NAMES = {"wolf": "wolf", "bandit": "bandit", "archer": "archer", "rourke": "Rourke (boss)",
+             "skeleton": "skeleton", "thrall": "thrall", "ghoul": "ghoul", "vell": "Sister Vell (boss)",
+             "morvane": "Drowned King (boss)"}
+ITEM_NAMES = {">": "stairs down", "*": "the crown", "k": "key", "$": "gold", "!": "healing draught",
+              "=": "chest", "&": "shrine (heals)", "?": "stranger"}
+OBSTACLE_NAMES = {"L": "locked door (key or Athletics check)", "%": "rubble (Athletics check)",
+                  "+": "door", "^": "trap"}
+TERRAIN_NAMES = {"~": "deep water", "#": "wall"}
+LEGEND_LINES = 3
+LOG_LINES = 3
 SPAWN = {1: ["wolf", "bandit", "archer"], 2: ["bandit", "archer", "skeleton", "wolf"],
          3: ["skeleton", "thrall", "skeleton", "ghoul"], 4: ["thrall", "ghoul", "skeleton", "ghoul"]}
 
@@ -43,6 +53,7 @@ HELP = """Keys
   .  or  Space        wait a turn
   h                   drink a healing draught
   c                   character sheet
+  l                   show/hide the legend under the map (it lists what you can see right now)
   i                   this help
   q                   back to the menu (progress is saved when a floor begins)
 
@@ -352,6 +363,7 @@ class Run:
         self.confirming = False
         self.floor_changed = False
         self.trail = None
+        self.show_legend = True
         self.enter_floor(floor, arrival=floor > 1)
 
     # -- screen
@@ -365,7 +377,55 @@ class Run:
         flush_keys()
 
     def msg(self, text, style=""):
-        self.log = (self.log + [(text, style)])[-4:]
+        self.log = (self.log + [(text, style)])[-LOG_LINES:]
+
+    def legend(self):
+        """A few lines explaining the symbols on screen, grouped as Party / Enemies / Items / Obstacles."""
+        g, f = self.g, self.f
+        party = [(paint("@", CLASS_STYLE.get(g.player.cls, "1")), "@", "you")]
+        if self.companion_pos():
+            key = g.companion.tags[-1].split(":")[1]
+            party.append((paint(COMPANION_GLYPH[key], "1;36"), COMPANION_GLYPH[key], g.companion.name.split()[0]))
+        enemies, sleeping = [], False
+        for kind in MOBS:
+            mobs = [m for m in f.mobs if m.kind == kind and (m.x, m.y) in self.vis]
+            if mobs:
+                glyph, style, _ = MOBS[kind]
+                enemies.append((paint(glyph, style), glyph, MOB_NAMES[kind]))
+                sleeping |= any(m.asleep for m in mobs)
+        if sleeping:
+            enemies.append((paint("dim", "2"), "dim", "= asleep"))
+        tiles = {f.grid[y][x] for (x, y) in self.seen}
+        items = [(paint(t, TILE_STYLE.get(t, "")), t, n) for t, n in ITEM_NAMES.items() if t in tiles]
+        obstacles = [(paint(t, TILE_STYLE.get(t, "")), t, n) for t, n in OBSTACLE_NAMES.items() if t in tiles]
+        terrain = [(paint(t, TILE_STYLE.get(t, "")), t, n) for t, n in TERRAIN_NAMES.items() if t in tiles]
+
+        pieces = []  # (coloured text, visible length); least important last, so it is cut first
+        for label, style, entries in (("Party:", "1;36", party), ("Enemies:", "1;31", enemies),
+                                      ("Obstacles:", "1;34", obstacles), ("Items:", "1;33", items),
+                                      ("Terrain:", "34", terrain)):
+            for i, (coloured, glyph, name) in enumerate(entries):
+                text = coloured + " " + paint(name, "" if entries is party else "2")
+                size = len(glyph) + 1 + len(name)
+                if i == 0:
+                    text = paint(label, style) + " " + text
+                    size += len(label) + 1
+                pieces.append((text, size))
+        width, more = 79, "(more: press i)"
+        lines, used = [""], 0
+        for n, (text, size) in enumerate(pieces):
+            gap = 2 if used else 0
+            last_line = len(lines) == LEGEND_LINES
+            room = width - (len(more) + 2 if last_line and n < len(pieces) - 1 else 0)
+            if used + gap + size > room:
+                if last_line:
+                    lines[-1] += ("  " if used else "") + paint(more, "2")
+                    break
+                lines.append("")
+                used, gap = 0, 0
+            lines[-1] += " " * gap + text
+            used += gap + size
+        return lines + [""] * (LEGEND_LINES - len(lines))
 
     def key(self):
         return read_key()
@@ -411,10 +471,12 @@ class Run:
                     row.append(" ")
             text, style = panel[y]
             frame.append("".join(row) + "  " + paint(text.ljust(17), style))
-        shown = self.log + [("", "")] * (4 - len(self.log))
+        for line in (self.legend() if self.show_legend else [""] * LEGEND_LINES):
+            frame.append(line + "\033[K")
+        shown = self.log + [("", "")] * (LOG_LINES - len(self.log))
         for text, style in shown:
             frame.append(paint(text[:79], style) + "\033[K")
-        frame.append(paint(" Arrows/WASD move  h heal  c sheet  i help/legend  q menu".ljust(79), "2"))
+        frame.append(paint(" Arrows/WASD move  h heal  c sheet  l legend  i help  q menu".ljust(79), "2"))
         sys.stdout.write("\033[H" + "\n".join(frame) + "\033[J")
         sys.stdout.flush()
 
@@ -521,6 +583,9 @@ class Run:
             return True
         if k == "h":
             return self.heal()
+        if k == "l":
+            self.show_legend = not self.show_legend
+            return False
         if k in ("c", "i"):
             self.leave_screen()
             if k == "c":

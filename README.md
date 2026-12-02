@@ -19,6 +19,7 @@ python explorer.py
 ```
 
 - You are `@`, enemies are letters (`w` wolf, `b` bandit, `s` skeleton, `t` thrall, `G` ghoul, `R` Rourke, `V` Vell, `K` the king), walls are `#`, water is `~`.
+- A legend under the map explains every symbol you can see right now, grouped as Party / Enemies / Obstacles / Items / Terrain. It also says which obstacles need a skill check. Press `l` to hide or show it, and `i` for the full list.
 - Walk with the arrow keys or WASD. Bump into an enemy to start the turn-based battle, so your class, abilities and talents work as in the story game.
 - Five floors, with new random layouts on every run, ending with a boss fight against Morvane.
 - Obstacles and objects:
