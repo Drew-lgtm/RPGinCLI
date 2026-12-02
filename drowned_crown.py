@@ -10,8 +10,8 @@ Run:  python drowned_crown.py   (optional: --seed 42)
 import json
 import os
 import random
+import re
 import sys
-import textwrap
 
 if os.name == "nt":
     os.system("")  # turns on ANSI colours in the Windows console
@@ -29,14 +29,40 @@ _C = {"r": "\033[31m", "g": "\033[32m", "y": "\033[33m", "b": "\033[34m", "m": "
 NO_COLOR = bool(os.environ.get("NO_COLOR")) or not sys.stdout.isatty()
 
 
+_ANSI = re.compile(r"\033\[[0-9;]*m")
+
+
 def col(text, c):
     return text if NO_COLOR or not c else _C[c] + text + _C["x"]
 
 
+def vlen(text):
+    """Visible length: ignores colour codes."""
+    return len(_ANSI.sub("", text))
+
+
+def wrap(text, width=WIDTH, indent=0):
+    """Word-wrap text that may contain colour codes; continuation lines are indented by `indent`."""
+    text = text.rstrip()
+    lead = len(text) - len(text.lstrip(" "))
+    lines, cur, started = [], " " * lead, False
+    for word in text.lstrip(" ").split(" "):
+        if started and word and vlen(cur) + 1 + vlen(word) > width:
+            lines.append(cur.rstrip())
+            cur = " " * indent + word
+        else:
+            cur = cur + (" " if started else "") + word
+        started = True
+    lines.append(cur.rstrip())
+    return lines
+
+
 def say(text="", c=None):
+    """Print wrapped text. Continuation lines keep the paragraph's own indent."""
     for para in str(text).split("\n"):
-        line = textwrap.fill(para, WIDTH, subsequent_indent="  " if para.startswith("  ") else "") if para else ""
-        print(col(line, c))
+        indent = len(para) - len(para.lstrip(" "))
+        for line in wrap(para, WIDTH, indent) if para else [""]:
+            print(col(line, c))
 
 
 def title(text):
@@ -44,6 +70,31 @@ def title(text):
     say("=" * WIDTH, "d")
     say(text.center(WIDTH), "w")
     say("=" * WIDTH, "d")
+
+
+def say_hanging(text, indent, c=None):
+    """Print one wrapped line whose continuation lines start at column `indent`."""
+    for line in wrap(text, WIDTH, indent):
+        print(col(line, c))
+
+
+def section(text, c="c"):
+    """A section heading: -- Text ------------"""
+    print(col("-- ", c) + col(text, c) + col(" " + "-" * max(0, WIDTH - vlen(text) - 4), c))
+
+
+def bar(cur, mx, width=20, c=None):
+    """A [#####-----] gauge; colour follows how full it is unless given."""
+    frac = max(cur, 0) / max(mx, 1)
+    n = round(frac * width)
+    if c is None:
+        c = "g" if frac > 0.6 else "y" if frac > 0.3 else "r"
+    return "[" + col("#" * n, c) + col("-" * (width - n), "d") + "]"
+
+
+def chance(bonus, dc):
+    """Chance in % that d20 + bonus reaches dc (a natural 20 always succeeds, a 1 always fails)."""
+    return max(5, min(95, (21 - (dc - bonus)) * 5))
 
 
 def ask(prompt="> "):
@@ -59,9 +110,14 @@ def pause():
     ask("  (press Enter) ")
 
 
-def choose(options, prompt="Choose"):
+def choose(options, prompt="Choose", hang=0):
+    """Numbered menu. Long options wrap; `hang` indents continuation lines further (e.g. to a
+    description column)."""
     for i, o in enumerate(options, 1):
-        print(f"  {col(str(i), 'y')}. {o}")
+        prefix = f"  {i}. " if len(options) < 10 else f"  {i:>2}. "
+        lines = wrap(prefix + o, WIDTH, len(prefix) + hang)
+        lines[0] = lines[0].replace(prefix, prefix.replace(str(i), col(str(i), "y")), 1)
+        print("\n".join(lines))
     while True:
         a = ask(f"{prompt} [1-{len(options)}]> ")
         if a.isdigit() and 1 <= int(a) <= len(options):
@@ -144,15 +200,11 @@ class Unit:
         return mod(self.stats[stat])
 
     def line(self):
-        frac = max(self.hp, 0) / self.max_hp
-        filled = round(frac * 12)
-        c = "g" if frac > 0.6 else "y" if frac > 0.3 else "r"
-        bar = col("#" * filled, c) + col("-" * (12 - filled), "d")
-        text = f"{self.name:<28} [{bar}] {max(self.hp, 0):>3}/{self.max_hp:<3} AC {self.ac:<2}"
+        text = f"{self.name:<26} {bar(self.hp, self.max_hp, 12)} HP {max(self.hp, 0):>3}/{self.max_hp:<3} AC {self.ac:<2}"
         if self.max_focus:
-            text += col(f" Focus {self.focus}/{self.max_focus}", "b")
+            text += col(f"  Focus {self.focus}/{self.max_focus}", "b")
         if self.status:
-            text += col("  " + ", ".join(f"{k}({v})" for k, v in self.status.items()), "m")
+            text += "  " + col(", ".join(f"{STATUS_SHORT[k]} {v}" for k, v in self.status.items()), "m")
         return text
 
     def to_dict(self):
@@ -174,6 +226,9 @@ STATUS_TEXT = {
     "blind": "blinded (disadvantage on attacks)",
     "exposed": "exposed (attacks against it have advantage)",
 }
+STATUS_SHORT = {"burn": "burning", "poison": "poisoned", "stun": "stunned", "shield": "shielded",
+                "guard": "guarding", "veil": "veiled", "weak": "weakened", "deadeye": "marked",
+                "lucky": "lucky", "charmed": "charmed", "blind": "blinded", "exposed": "exposed"}
 
 # --------------------------------------------------------------- abilities ---
 
@@ -349,6 +404,16 @@ ABIL = {
 
 # ----------------------------------------------------------- character data ---
 
+ABILITY_HANG = 25
+
+
+def ability_label(key):
+    """'Hex Bolt        1 focus  Spell attack, 2d8 necrotic.' - description starts at column 25."""
+    a = ABIL[key]
+    tag = " (once per battle)" if a.get("once") and "Once per battle" not in a["desc"] else ""
+    return f"{a['name']:<15} {col(str(a['cost']) + ' focus', 'b')}  {a['desc']}{tag}"
+
+
 ORIGINS = {
     "Human": dict(bonus={s: 1 for s in STATS}, tags=[], desc="+1 to every ability. Adaptable and stubborn."),
     "Wood Elf": dict(bonus={"DEX": 2, "WIS": 1}, tags=["keen_senses"],
@@ -386,6 +451,13 @@ CLASSES = {
                      desc="Your own build: choose a weapon, a skill and mix abilities from every class."),
 }
 
+def class_main(name):
+    c = CLASSES[name]
+    if not c["primary"]:
+        return "(main stat: whatever your weapon uses)"
+    return f"(main stat: {STAT_NAMES[c['primary']]})"
+
+
 WEAPONS = [["Longsword", "1d10", "STR"], ["Rapier", "1d8", "DEX"], ["Longbow", "1d8", "DEX"],
            ["Runed staff", "1d8", "INT"], ["Prayer flail", "1d8", "WIS"], ["Singing blade", "1d8", "CHA"]]
 
@@ -415,6 +487,20 @@ TALENTS = {
     "Meditative": "Regain 1 focus at the start of each of your turns.",
     "Lucky": "Once per battle, reroll a missed attack.",
     "Silver Voice": "+3 to Persuasion and Intimidation checks.",
+}
+
+TRAITS = {
+    "keen_senses": ("Keen senses", "Elf: +2 to Wisdom checks (Insight, Perception, Survival)."),
+    "stout": ("Stout", "Dwarf: +5 max HP."),
+    "fireproof": ("Infernal blood", "Tiefling: fire hurts you half as much and can't set you burning."),
+    "relentless": ("Relentless", "Half-Orc: once per battle you drop to 1 HP instead of falling."),
+    "steadfast": ("Isel's Tidebreaker", "Coral charm: you can't be stunned (+1 AC included)."),
+}
+GEAR = {
+    "whetstone": ("Grey-iron whetstone", "+2 weapon damage (included above)."),
+    "ring": ("Ring of warding", "+1 AC (included above)."),
+    "blessed": ("Lantern's Blessing", "+4 max HP (included above)."),
+    "elixir": ("Sea-glass elixir", "+8 max HP (included above)."),
 }
 
 ITEMS = {
@@ -577,7 +663,7 @@ class Battle:
                 say(f"  {a.name} {verb} {t.name}{tag}: NATURAL 1!", "r" if a.side == "hero" else "g")
                 self.fumble(a)
             else:
-                say(f"  {a.name} {verb} {t.name}{tag}: {r}{bonus:+d} = {r + bonus} vs AC {t.ac} - miss.")
+                say(f"  {a.name} {verb} {t.name}{tag}. Rolled {r} {bonus:+d} = {r + bonus} vs AC {t.ac}: miss.")
             return 0
         if sure:
             del a.status["deadeye"]
@@ -585,8 +671,9 @@ class Battle:
         if crit:
             dmg += roll(dice) + (roll(extra) if extra else 0)
         dmg += max(0, a.m(stat)) + (a.dmg_bonus if dice == a.weapon[1] else 0)
-        verdict = "NATURAL 20! CRITICAL HIT!" if crit and r == 20 else "CRITICAL HIT!" if crit else "hit."
-        say(f"  {a.name} {verb} {t.name}{tag}: {r}{bonus:+d} = {r + bonus} - {verdict}", "y" if crit else None)
+        verdict = "NATURAL 20! CRITICAL HIT!" if crit and r == 20 else "CRITICAL HIT!" if crit else "HIT."
+        say(f"  {a.name} {verb} {t.name}{tag}. Rolled {r} {bonus:+d} = {r + bonus} vs AC {t.ac}: {verdict}",
+            "y" if crit else None)
         return self.damage(a, t, dmg, kind)
 
     def fumble(self, a):
@@ -632,11 +719,11 @@ class Battle:
 
     def show(self):
         print()
-        for side, label in (("hero", "Your party"), ("foe", "Enemies")):
-            say(label, "w")
+        for side, label, c in (("hero", "YOUR PARTY", "g"), ("foe", "ENEMIES", "r")):
+            print(col(label, c))
             for u in self.units:
                 if u.side == side and u.alive:
-                    print("  " + u.line())
+                    say("  " + u.line())
 
     # turn flow
     def start_turn(self, u):
@@ -673,7 +760,7 @@ class Battle:
         while not result:
             self.round += 1
             print()
-            say(f"--- Round {self.round} ---", "w")
+            section(f"Round {self.round}", "w")
             for hook in self.hooks:
                 hook(self)
             for u in list(self.order):
@@ -683,6 +770,8 @@ class Battle:
                 if not u.alive:
                     continue
                 self.current = u
+                if u is not self.g.player:
+                    print()
                 if self.start_turn(u):
                     u.turns += 1
                     if u is self.g.player:
@@ -706,7 +795,8 @@ class Battle:
     def player_turn(self, p):
         while True:
             self.show()
-            say(f"\n{p.name}'s turn.", "c")
+            print()
+            print(col(f">> Your turn, {p.name}. What do you do?", "c"))
             opts = [f"Attack with {p.weapon[0]} ({p.weapon[1]})", "Use an ability", "Use an item",
                     "Defend (+2 AC, regain 1 focus)"]
             if self.can_flee:
@@ -744,10 +834,15 @@ class Battle:
         labels = []
         for key in p.abilities:
             a = ABIL[key]
-            spent = a.get("once") and key in p.used
-            note = " [used this battle]" if spent else ""
-            labels.append(f"{a['name']:<15} {col(str(a['cost']) + ' focus', 'b')}  {a['desc']}{note}")
-        i = choose(labels + ["Back"], "Ability")
+            if a.get("once") and key in p.used:
+                note = col(" [used this battle]", "d")
+            elif p.focus < a["cost"]:
+                note = col(" [not enough focus]", "d")
+            else:
+                note = ""
+            labels.append(ability_label(key) + note)
+        say(f"  You have {col(f'{p.focus}/{p.max_focus} focus', 'b')}.")
+        i = choose(labels + ["Back"], "Ability", hang=ABILITY_HANG)
         if i == len(p.abilities):
             return False
         key = p.abilities[i]
@@ -777,7 +872,8 @@ class Battle:
         if not keys:
             say("  Your pack is empty.")
             return False
-        i = choose([f"{ITEMS[k]['name']} x{inv[k]} - {ITEMS[k]['desc']}" for k in keys] + ["Back"], "Item")
+        i = choose([f"{ITEMS[k]['name'] + ' x' + str(inv[k]):<20} {ITEMS[k]['desc']}" for k in keys] + ["Back"],
+                   "Item", hang=21)
         if i == len(keys):
             return False
         k = keys[i]
@@ -954,7 +1050,10 @@ class Game:
         return bonus
 
     def opt(self, skill, dc, text):
-        return f"{col(f'[{skill.title()} DC {dc}, {self.skill_bonus(skill):+d}]', 'm')} {text}"
+        """A dialogue option with a skill check: [Persuasion DC 14, 45%] text"""
+        pct = chance(self.skill_bonus(skill), dc)
+        c = "g" if pct >= 65 else "y" if pct >= 40 else "r"
+        return f"{col(f'[{skill.title()} DC {dc},', 'm')} {col(f'{pct}%', c)}{col(']', 'm')} {text}"
 
     def check(self, skill, dc, adv=0):
         bonus = self.skill_bonus(skill)
@@ -963,7 +1062,8 @@ class Game:
             ok = r == 20 or (r != 1 and r + bonus >= dc)
             verdict = "CRITICAL SUCCESS" if r == 20 else "CRITICAL FAILURE" if r == 1 else \
                 "SUCCESS" if ok else "FAILURE"
-            say(f"  [{skill.title()} DC {dc}: rolled {r}{bonus:+d} = {r + bonus} - {verdict}]", "g" if ok else "r")
+            say(f"  [{skill.title()} check vs DC {dc}] rolled {r} {bonus:+d} = {r + bonus}: {verdict}",
+                "g" if ok else "r")
             if r == 20:
                 say("  " + self.crit_success(), "y")
             elif r == 1:
@@ -1027,7 +1127,7 @@ class Game:
             pool = [k for c in CLASSES.values() for k in c["abilities"].get(p.level, []) if k not in p.abilities]
             if pool:
                 say("\nChoose a new ability for your build:", "w")
-                i = choose([f"{ABIL[k]['name']} ({ABIL[k]['cost']} focus) - {ABIL[k]['desc']}" for k in pool])
+                i = choose([ability_label(k) for k in pool], hang=ABILITY_HANG)
                 p.abilities.append(pool[i])
         else:
             for k in cls["abilities"].get(p.level, []):
@@ -1047,7 +1147,8 @@ class Game:
         p = self.player
         offer = random.sample([t for t in TALENTS if t not in p.talents], k=min(3, len(TALENTS) - len(p.talents)))
         say("\nChoose a talent:", "w")
-        i = choose([f"{t:<14} {TALENTS[t]}" for t in offer] + ["Ability Boost  +2 to one ability score."])
+        i = choose([f"{t:<14} {TALENTS[t]}" for t in offer] + [f"{'Ability Boost':<14} +2 to one ability score."],
+                   hang=15)
         if i == len(offer):
             j = choose([f"{STAT_NAMES[s]} ({p.stats[s]})" for s in STATS], "Ability")
             s = STATS[j]
@@ -1117,11 +1218,12 @@ class Game:
 
         say("\nChoose your origin:", "w")
         origins = list(ORIGINS)
-        origin = origins[choose([f"{o:<10} {ORIGINS[o]['desc']}" for o in origins])]
+        origin = origins[choose([f"{o:<10} {ORIGINS[o]['desc']}" for o in origins], hang=11)]
 
         say("\nChoose your class:", "w")
         classes = list(CLASSES)
-        cname = classes[choose([f"{c:<14} {CLASSES[c]['desc']}" for c in classes])]
+        cname = classes[choose([f"{c:<14} {CLASSES[c]['desc']} {col(class_main(c), 'd')}" for c in classes],
+                               hang=15)]
         cls = CLASSES[cname]
 
         weapon, primary, abilities, cskill = cls["weapon"], cls["primary"], [], cls["skill"]
@@ -1133,7 +1235,7 @@ class Game:
             say("\nChoose two starting abilities from any class:", "w")
             for _ in range(2):
                 left = [k for k in pool if k not in abilities]
-                i = choose([f"{ABIL[k]['name']:<15} ({ABIL[k]['cost']} focus) {ABIL[k]['desc']}" for k in left])
+                i = choose([ability_label(k) for k in left], hang=ABILITY_HANG)
                 abilities.append(left[i])
             say("\nChoose a trained skill:", "w")
             skl = list(SKILLS)
@@ -1143,7 +1245,7 @@ class Game:
 
         say("\nChoose your background:", "w")
         bgs = list(BACKGROUNDS)
-        bg = bgs[choose([f"{b:<11} {BACKGROUNDS[b]['desc']}" for b in bgs])]
+        bg = bgs[choose([f"{b:<11} {BACKGROUNDS[b]['desc']}" for b in bgs], hang=12)]
 
         stats = self.assign_stats(primary, cls["secondary"])
         for s, v in ORIGINS[origin]["bonus"].items():
@@ -1218,25 +1320,78 @@ class Game:
 
     def sheet(self):
         p = self.player
-        title(f"{p.name} - level {p.level} {p.origin} {p.cls} ({p.background})")
-        say("  " + "   ".join(f"{s} {p.stats[s]} ({p.m(s):+d})" for s in STATS))
-        say(f"  HP {p.hp}/{p.max_hp}   AC {p.ac}   Focus {p.focus}/{p.max_focus}   "
-            f"XP {p.xp}   Gold {self.gold}")
-        say(f"  Weapon: {p.weapon[0]} ({p.weapon[1]} + {p.weapon[2]})")
-        say(f"  Skills: {', '.join(s.title() for s in p.skills)}")
-        say("  Abilities:")
+        cls = CLASSES[p.cls]
+        main = cls["primary"] or p.weapon[2]
+        title(f"{p.name.upper()}  -  level {p.level} {p.origin} {p.cls}  -  {p.background}")
+
+        print()
+        print(f"  {'Health':<8} {bar(p.hp, p.max_hp)} {p.hp}/{p.max_hp}")
+        print(f"  {'Focus':<8} {bar(p.focus, p.max_focus, c='b')} {p.focus}/{p.max_focus}"
+              + col("   pays for abilities", "d"))
+        nxt = f"{XP_LEVELS[p.level]} for level {p.level + 1}" if p.level < MAX_LEVEL else "max level"
+        print(f"  {'Armour':<8} AC {p.ac:<5}" + col("enemies must roll this or higher to hit you", "d"))
+        print(f"  {'XP':<8} {p.xp} / {nxt}")
+        print(f"  {'Gold':<8} {col(str(self.gold), 'y')}")
+        insp = self.flags.get("inspiration", 0)
+        print(f"  {'Inspire':<8} {col('*' * insp + '.' * (MAX_INSPIRATION - insp), 'y')}"
+              + col("   natural 20 gives one; spend to reroll a failed check", "d"))
+
+        print()
+        section("Ability scores")
+        for s in STATS:
+            score, m = p.stats[s], p.m(s)
+            tag = col("  <- main stat", "y") if s == main else ""
+            gauge = col("#" * score, "g" if m > 0 else "d" if m == 0 else "r")
+            print(f"  {s}  {STAT_NAMES[s]:<13} {score:>2}  {col(f'{m:+d}'.rjust(3), 'w')}  {gauge}{tag}")
+
+        print()
+        section("Weapon")
+        to_hit = p.m(p.weapon[2]) + p.prof + p.atk_bonus
+        dmg = f"{p.weapon[1]}{max(0, p.m(p.weapon[2])) + p.dmg_bonus:+d}"
+        print(f"  {p.weapon[0]:<22} to hit {to_hit:+d}   damage {dmg}   uses {STAT_NAMES[p.weapon[2]]}")
+
+        print()
+        section(f"Abilities ({p.focus}/{p.max_focus} focus)")
         for k in p.abilities:
-            say(f"    {ABIL[k]['name']} ({ABIL[k]['cost']} focus) - {ABIL[k]['desc']}")
-        if p.talents:
-            say(f"  Talents: {', '.join(p.talents)}")
-        traits = [t for t in p.tags if t in ("keen_senses", "stout", "fireproof", "relentless", "steadfast")]
-        if traits:
-            say(f"  Traits: {', '.join(traits)}")
-        say(f"  Pack: " + ", ".join(f"{ITEMS[k]['name']} x{v}" for k, v in self.inv.items() if v) or "  Pack: empty")
-        if self.flags.get("inspiration"):
-            say(f"  Inspiration: {self.flags['inspiration']}/{MAX_INSPIRATION} (reroll a failed skill check)")
+            say_hanging("  " + ability_label(k), 2 + ABILITY_HANG)
+
+        print()
+        section("Skills" + col("  (d20 + bonus vs DC;  * = trained)", "d"))
+        names = list(SKILLS)
+        half = (len(names) + 1) // 2
+        for left, right in zip(names[:half], names[half:] + [None]):
+            row = "  " + self._skill_cell(left)
+            if right:
+                row += "      " + self._skill_cell(right)
+            print(row)
+
+        extras = [(t, TALENTS[t]) for t in p.talents]
+        extras += [TRAITS[t] for t in p.tags if t in TRAITS]
+        extras += [GEAR[f] for f in GEAR if self.flags.get(f)]
+        if extras:
+            print()
+            section("Talents, traits and gear")
+            for name, desc in extras:
+                say_hanging(f"  {name:<18} {desc}", 21)
+
+        print()
+        section("Pack")
+        items = [f"{ITEMS[k]['name']} x{v}" for k, v in self.inv.items() if v]
+        say("  " + (",  ".join(items) if items else "empty"))
+
         if self.companion:
-            say(f"  Companion: {self.companion.name} (HP {self.companion.hp}/{self.companion.max_hp})")
+            c = self.companion
+            print()
+            section("Companion")
+            print(f"  {c.name:<22} {bar(c.hp, c.max_hp, 12)} HP {c.hp}/{c.max_hp}   AC {c.ac}   "
+                  f"{c.weapon[0]} ({c.weapon[1]})")
+        print()
+
+    def _skill_cell(self, skill):
+        b = self.skill_bonus(skill)
+        trained = skill in self.player.skills
+        text = f"{skill.title():<13}{SKILLS[skill]}  {b:+d} {'*' if trained else ' '}"
+        return col(text, "w") if trained else text
 
     # ---- chapters
     def play(self):
@@ -1364,9 +1519,11 @@ class Game:
         while True:
             say(f"\nOld Wenna squints at you over her jars. You have {self.gold} gold.", "w")
             keys = list(stock) + [k for k in extras if not self.flags.get(k)]
-            labels = [f"{ITEMS[k]['name']:<22} {ITEMS[k]['price']:>3}g  {ITEMS[k]['desc']} (have {self.inv.get(k, 0)})"
-                      if k in ITEMS else f"{extras[k][0]:<22} {extras[k][1]:>3}g  {extras[k][2]}" for k in keys]
-            i = choose(labels + ["Leave"], "Buy")
+            labels = [f"{ITEMS[k]['name']:<20} {col(str(ITEMS[k]['price']).rjust(3) + 'g', 'y')}  {ITEMS[k]['desc']} "
+                      + col(f"(have {self.inv.get(k, 0)})", "d")
+                      if k in ITEMS else
+                      f"{extras[k][0]:<20} {col(str(extras[k][1]).rjust(3) + 'g', 'y')}  {extras[k][2]}" for k in keys]
+            i = choose(labels + ["Leave"], "Buy", hang=27)
             if i == len(keys):
                 return
             k = keys[i]

@@ -547,7 +547,8 @@ class Run:
             ok = r == 20 or (r != 1 and r + bonus >= target)
             verdict = "CRITICAL SUCCESS" if r == 20 else "CRITICAL FAILURE" if r == 1 else \
                 "success" if ok else "failure"
-            self.msg(f"[{skill.title()} DC {target}: {r}{bonus:+d} = {r + bonus} - {verdict}]", "32" if ok else "31")
+            self.msg(f"[{skill.title()} check vs DC {target}] rolled {r} {bonus:+d} = {r + bonus}: {verdict}",
+                     "32" if ok else "31")
             if r == 20:
                 self.msg(g.crit_success(), "1;33")
             elif r == 1:
@@ -724,6 +725,7 @@ class Run:
         g = self.g
         if (x, y) in self.f.vault:
             reward = self.rng.choice(["whetstone", "ring", "elixir"])
+            g.flags[reward] = True
             if reward == "whetstone":
                 g.player.dmg_bonus += 2
                 self.msg("Hidden vault! A grey-iron whetstone: +2 weapon damage for good.", "1;35")
@@ -816,8 +818,9 @@ class Run:
             dc.say("A pale shopkeeper stands in the water, a lantern in one hand. \"Coin buys comfort, even here.\"")
             while True:
                 keys = list(dc.ITEMS)
-                i = dc.choose([f"{dc.ITEMS[k]['name']:<18} {dc.ITEMS[k]['price']:>3}g  {dc.ITEMS[k]['desc']}" for k in keys]
-                              + [f"Leave ({g.gold} gold)"], "Buy")
+                i = dc.choose([f"{dc.ITEMS[k]['name']:<20} {dc.col(str(dc.ITEMS[k]['price']).rjust(3) + 'g', 'y')}  "
+                               f"{dc.ITEMS[k]['desc']} " + dc.col(f"(have {g.inv.get(k, 0)})", "d") for k in keys]
+                              + [f"Leave ({g.gold} gold)"], "Buy", hang=27)
                 if i == len(keys):
                     break
                 k = keys[i]
