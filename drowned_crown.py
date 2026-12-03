@@ -501,6 +501,26 @@ CLASSES = {
                      desc="Your own build: choose a weapon, a skill and mix abilities from every class."),
 }
 
+STAT_HELP = {"STR": "melee hits, Athletics", "DEX": "light-armour AC, bows and daggers, Stealth",
+             "CON": "hit points", "INT": "Hexweaver spells, Lore", "WIS": "Grave Warden prayers, Insight, Perception",
+             "CHA": "Hedge Gambler tricks, Persuasion"}
+
+
+def stat_label(s, primary, secondary, text=None):
+    """Ability name marked for the class: '* Intelligence (main stat)' yellow, '+ Dexterity (useful)' cyan."""
+    text = text or STAT_NAMES[s]
+    if s == primary:
+        return col(f"* {text}  (main stat)", "y")
+    if s == secondary:
+        return col(f"+ {text}  (also useful)", "c")
+    return f"  {text}"
+
+
+def stat_key(primary, secondary):
+    return (col("* main stat for your class", "y") + col("   + also useful", "c")
+            + col("   (see the help next to each score)", "d"))
+
+
 def class_main(name):
     c = CLASSES[name]
     if not c["primary"]:
@@ -1260,7 +1280,10 @@ class Game:
         i = choose([f"{t:<14} {TALENTS[t]}" for t in offer] + [f"{'Ability Boost':<14} +2 to one ability score."],
                    hang=15)
         if i == len(offer):
-            j = choose([f"{STAT_NAMES[s]} ({p.stats[s]})" for s in STATS], "Ability")
+            primary = CLASSES[p.cls]["primary"] or p.weapon[2]
+            secondary = CLASSES[p.cls]["secondary"]
+            j = choose([stat_label(s, primary, secondary, f"{STAT_NAMES[s]} ({p.stats[s]})") for s in STATS],
+                       "Ability")
             s = STATS[j]
             before = p.m("CON")
             p.stats[s] = min(20, p.stats[s] + 2)
@@ -1379,6 +1402,11 @@ class Game:
 
     def assign_stats(self, primary, secondary):
         say("\nAbility scores:", "w")
+        for s in STATS:
+            mark, c, note = ("*", "y", "  <- main stat") if s == primary else \
+                ("+", "c", "  <- also useful") if s == secondary else (" ", "d", "")
+            print(col(f"  {mark} {STAT_NAMES[s]:<13} {STAT_HELP[s]}", c) + col(note, c))
+        print()
         c = choose(["Recommended for this class",
                     "Spend points yourself (15 points, scores 8-15)",
                     "Roll them, old school (4d6, drop lowest)"])
@@ -1405,14 +1433,18 @@ class Game:
                     stats[left[0]] = v
                     break
                 say(f"Put {v} into:")
-                stats[left[choose([STAT_NAMES[s] for s in left])]] = v
+                stats[left[choose([stat_label(s, primary, secondary) for s in left])]] = v
             return stats
         stats = {s: 8 for s in STATS}
         points = 15
         while True:
-            say(f"\n  Points left: {points}   " + "  ".join(f"{s} {stats[s]}" for s in STATS), "c")
-            i = choose([f"Raise {STAT_NAMES[s]}" for s in STATS] + [f"Lower {STAT_NAMES[s]}" for s in STATS]
-                       + ["Done"], "Points")
+            def tag(s):
+                text = f"{s} {stats[s]}"
+                return col("*" + text, "y") if s == primary else col("+" + text, "c") if s == secondary else " " + text
+            print()
+            print(col(f"  Points left: {points}   ", "w") + "  ".join(tag(s) for s in STATS))
+            i = choose([f"Raise {stat_label(s, primary, secondary)}" for s in STATS]
+                       + [f"Lower {stat_label(s, primary, secondary)}" for s in STATS] + ["Done"], "Points")
             if i == 12:
                 if points > 0 and choose(["Keep the unspent points (they are lost)", "Back"]) == 1:
                     continue
@@ -1452,12 +1484,15 @@ class Game:
               + col("   natural 20 gives one; spend to reroll a failed check", "d"))
 
         print()
-        section("Ability scores")
+        section("Ability scores" + col("   * main stat   + also useful", "d"))
+        second = cls["secondary"]
         for s in STATS:
             score, m = p.stats[s], p.m(s)
-            tag = col("  <- main stat", "y") if s == main else ""
-            gauge = col("#" * score, "g" if m > 0 else "d" if m == 0 else "r")
-            print(f"  {s}  {STAT_NAMES[s]:<13} {score:>2}  {col(f'{m:+d}'.rjust(3), 'w')}  {gauge}{tag}")
+            mark, c = ("*", "y") if s == main else ("+", "c") if s == second else (" ", None)
+            gauge = col("#" * score, c or ("g" if m > 0 else "d" if m == 0 else "r"))
+            name = col(f"{mark} {s}  {STAT_NAMES[s]:<13} {score:>2}  {m:+d}".ljust(27), c or "")
+            note = col("main stat", "y") if s == main else col("also useful", "c") if s == second else ""
+            print(f" {name}  {gauge}" + " " * (21 - score) + note)
 
         print()
         section("Weapon")
@@ -1471,13 +1506,13 @@ class Game:
             say_hanging("  " + ability_label(k), 2 + ABILITY_HANG)
 
         print()
-        section("Skills" + col("  (d20 + bonus vs DC;  * = trained)", "d"))
+        section("Skills" + col("  (d20 + bonus vs DC; trained skills add your proficiency)", "d"))
         names = list(SKILLS)
         half = (len(names) + 1) // 2
         for left, right in zip(names[:half], names[half:] + [None]):
             row = "  " + self._skill_cell(left)
             if right:
-                row += "      " + self._skill_cell(right)
+                row += "   " + self._skill_cell(right)
             print(row)
 
         extras = [(t, TALENTS[t]) for t in p.talents]
@@ -1505,8 +1540,8 @@ class Game:
     def _skill_cell(self, skill):
         b = self.skill_bonus(skill)
         trained = skill in self.player.skills
-        text = f"{skill.title():<13}{SKILLS[skill]}  {b:+d} {'*' if trained else ' '}"
-        return col(text, "w") if trained else text
+        text = f"{skill.title():<13}{SKILLS[skill]}  {b:+d}  {'trained' if trained else '':<7}"
+        return col(text, "w") if trained else col(text, "d")
 
     # ---- chapters
     def play(self):
