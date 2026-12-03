@@ -45,6 +45,12 @@ OBSTACLE_NAMES = {"L": "locked door (key or Athletics check)", "%": "rubble (Ath
 TERRAIN_NAMES = {"~": "deep water", "#": "wall"}
 LEGEND_LINES = 3
 LOG_LINES = 3
+LOG_WIDTH = 73  # "| > " + text + " |" = 79 columns
+
+
+def legend_rows():
+    """3 legend lines when the terminal has room (25+ rows), else 2, so the screen fits 80x24."""
+    return LEGEND_LINES if shutil.get_terminal_size((80, 24)).lines >= 25 else LEGEND_LINES - 1
 SPAWN = {1: ["wolf", "bandit", "archer"], 2: ["bandit", "archer", "skeleton", "wolf"],
          3: ["skeleton", "thrall", "skeleton", "ghoul"], 4: ["thrall", "ghoul", "skeleton", "ghoul"]}
 
@@ -377,9 +383,12 @@ class Run:
         flush_keys()
 
     def msg(self, text, style=""):
-        self.log = (self.log + [(text, style)])[-LOG_LINES:]
+        """Add a message to the framed log; long ones wrap onto a second line."""
+        self.msg_count = getattr(self, "msg_count", 0) + 1
+        lines = dc.wrap(text, LOG_WIDTH, 2)
+        self.log = (self.log + [(line, style, self.msg_count) for line in lines])[-LOG_LINES:]
 
-    def legend(self):
+    def legend(self, rows=LEGEND_LINES):
         """A few lines explaining the symbols on screen, grouped as Party / Enemies / Items / Obstacles."""
         g, f = self.g, self.f
         party = [(paint("@", CLASS_STYLE.get(g.player.cls, "1")), "@", "you")]
@@ -415,7 +424,7 @@ class Run:
         lines, used = [""], 0
         for n, (text, size) in enumerate(pieces):
             gap = 2 if used else 0
-            last_line = len(lines) == LEGEND_LINES
+            last_line = len(lines) == rows
             room = width - (len(more) + 2 if last_line and n < len(pieces) - 1 else 0)
             if used + gap + size > room:
                 if last_line:
@@ -425,7 +434,7 @@ class Run:
                 used, gap = 0, 0
             lines[-1] += " " * gap + text
             used += gap + size
-        return lines + [""] * (LEGEND_LINES - len(lines))
+        return lines + [""] * (rows - len(lines))
 
     def key(self):
         return read_key()
@@ -476,14 +485,21 @@ class Run:
                     row.append(" ")
             text, style = panel[y]
             frame.append("".join(row) + "  " + paint(text.ljust(17), style))
-        for line in (self.legend() if self.show_legend else [""] * LEGEND_LINES):
+        rows = legend_rows()
+        for line in (self.legend(rows) if self.show_legend else [""] * rows):
             frame.append(line + "\033[K")
-        shown = self.log + [("", "")] * (LOG_LINES - len(self.log))
-        newest = len(self.log) - 1
-        for i, (text, style) in enumerate(shown):
-            mark = paint(">", "1;36") if i == newest else paint("|", "36")
-            frame.append(mark + " " + paint(text[:77], style if i == newest else (style or "2")) + "\033[K")
-        frame.append(paint(" Arrows/WASD move  h heal  c sheet  l legend  i help  q menu".ljust(79), "2"))
+        # the exploration log, in a frame whose bottom edge carries the key hints
+        border = "36"
+        frame.append(paint("+-- ", border) + paint("Log", "1") + paint(" " + "-" * (79 - 9) + "+", border))
+        shown = self.log + [("", "", None)] * (LOG_LINES - len(self.log))
+        newest = self.log[-1][2] if self.log else None
+        first = next((i for i, entry in enumerate(shown) if entry[2] == newest), None)
+        for i, (text, style, n) in enumerate(shown):
+            mark = paint(">", "1;36") if i == first and newest is not None else " "
+            body = paint(text.ljust(LOG_WIDTH), style if n == newest and n is not None else (style or "2"))
+            frame.append(paint("|", border) + " " + mark + " " + body + " " + paint("|", border))
+        keys = " Arrows/WASD move  h heal  c sheet  l legend  i help  q menu "
+        frame.append(paint("+-", border) + paint(keys, "2") + paint("-" * (79 - 3 - len(keys)) + "+", border))
         sys.stdout.write("\033[H" + "\n".join(frame) + "\033[J")
         sys.stdout.flush()
 
@@ -610,12 +626,13 @@ class Run:
         return False
 
     def ask_yes(self, text):
+        before = list(self.log)
         self.msg(text, "1;33")
         self.confirming = True
         self.render()
         k = self.key()
         self.confirming = False
-        self.log = self.log[:-1]
+        self.log = before
         return k == "y"
 
     def heal(self):
