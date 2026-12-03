@@ -56,10 +56,21 @@ python explorer.py
   - **Skill checks:** a natural 20 is a critical success and gives you Inspiration (up to 3), which you can spend to reroll a failed check. A natural 1 is a critical failure and costs 2 focus.
   - **Attacks:** a natural 20 is a critical hit. A natural 1 is a fumble: you're left exposed, lose focus, hit an ally or hurt yourself. Enemies fumble too.
   - **Saving throws:** a natural 20 always resists and a natural 1 always fails.
-- **Combat:** turn-based d20 fights with initiative, AC, advantage/disadvantage, criticals, saving throws, focus-cost abilities, and status effects (burn, poison, stun, charm, weaken...).
+- **Combat:** turn-based d20 fights with initiative, AC, advantage/disadvantage, criticals, saving throws, focus-cost abilities, and status effects (burn, poison, stun, charm, weaken...). Everything that happened since your last turn is shown in a framed battle log. Abilities that cost more focus are always stronger.
 - **Your choices carry forward.** For example, the signet you get on the road, a name you read on a tomb, or the old man you help can change the final boss fight.
 - **Status line** above every choice outside battle: your HP bar, your companion's HP, focus, potions and gold.
 - **Autosave** at the start of every chapter. If you die, choose Continue to retry that chapter.
+
+## The Endless Depths (endless mode)
+
+Choose it from the main menu, or take your hero down after finishing the story.
+
+- You go down one depth at a time. Each depth is a fight, a skill-check event (rope bridge, whispering idol, sleeping sentries, wounded delver, trapped corridor, shrine) or treasure.
+- Every 5th depth a guardian bars the way, and helpers join it on later cycles.
+- Enemies get tougher with every depth: more HP, better aim, harder hits, higher AC.
+- Between depths you choose: go deeper, make camp (you start with 3 supplies and get +1 after each guardian), trade with the merchant after a guardian, or leave and keep your score.
+- Past level 5 you keep growing: every 250 XP gives a **Paragon** level (+4 HP, +1 focus and a talent).
+- Autosave at every depth. The five deepest runs are kept on a leaderboard (`endless-best.json`).
 
 ## Dev scripts
 
@@ -67,3 +78,4 @@ python explorer.py
 - `python crit_test.py`: checks the natural 20 / natural 1 rules.
 - `python3 pty_test.py` (Linux/macOS only): plays the map mode in a real pseudo-terminal and checks that the arrow keys and WASD move the hero.
 - `python balance.py 150`: a simple bot plays each difficulty and reports win rates by class.
+- `python endless_test.py 20`: bot runs of the Endless Depths (depth reached per difficulty, story hero carried over, save/continue).

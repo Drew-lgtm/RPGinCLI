@@ -479,8 +479,10 @@ class Run:
         for line in (self.legend() if self.show_legend else [""] * LEGEND_LINES):
             frame.append(line + "\033[K")
         shown = self.log + [("", "")] * (LOG_LINES - len(self.log))
-        for text, style in shown:
-            frame.append(paint(text[:79], style) + "\033[K")
+        newest = len(self.log) - 1
+        for i, (text, style) in enumerate(shown):
+            mark = paint(">", "1;36") if i == newest else paint("|", "36")
+            frame.append(mark + " " + paint(text[:77], style if i == newest else (style or "2")) + "\033[K")
         frame.append(paint(" Arrows/WASD move  h heal  c sheet  l legend  i help  q menu".ljust(79), "2"))
         sys.stdout.write("\033[H" + "\n".join(frame) + "\033[J")
         sys.stdout.flush()
@@ -1014,17 +1016,6 @@ class Run:
 
 # --------------------------------------------------------------------- menu ---
 
-def pick_companion(g):
-    dc.say("\nA companion offers to walk the crypt with you:", "w")
-    keys = ["mira", "tolm", "grik", None]
-    i = dc.choose(["Mira Thornfield, ranger - shoots from afar",
-                   "Brother Tolm, lantern priest - heals the party",
-                   "Grik, goblin rogue - sneaky stabs",
-                   "Go alone"])
-    if keys[i]:
-        g.recruit(keys[i])
-
-
 def main():
     while True:
         dc.HUD = None
@@ -1051,7 +1042,7 @@ def main():
             else:
                 g = dc.Game()
                 g.create_character()
-                pick_companion(g)
+                g.pick_companion()
                 floor = 1
                 dc.say("\nThe black river has swallowed Greywater's crypt. Fight down through five floors "
                        "and silence MORVANE, THE DROWNED KING.\nMove with the arrow keys or WASD. Press i for help.")

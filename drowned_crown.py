@@ -57,12 +57,54 @@ def wrap(text, width=WIDTH, indent=0):
     return lines
 
 
+LOG = None  # while a battle runs: lines collected here and shown framed before each of your turns
+
+
 def say(text="", c=None):
-    """Print wrapped text. Continuation lines keep the paragraph's own indent."""
+    """Print wrapped text. Continuation lines keep the paragraph's own indent.
+    During a battle the text goes to the battle log instead (see flush_log)."""
+    width = WIDTH - 4 if LOG is not None else WIDTH
     for para in str(text).split("\n"):
         indent = len(para) - len(para.lstrip(" "))
-        for line in wrap(para, WIDTH, indent) if para else [""]:
-            print(col(line, c))
+        for line in wrap(para, width, indent) if para else [""]:
+            if LOG is not None:
+                LOG.append(col(line, c))
+            else:
+                print(col(line, c))
+
+
+def tell(text="", c=None):
+    """Print straight to the screen even during a battle (menus, warnings)."""
+    global LOG
+    flush_log()
+    saved, LOG = LOG, None
+    try:
+        say(text, c)
+    finally:
+        LOG = saved
+
+
+def flush_log(heading="Battle log"):
+    """Show the collected battle lines inside a frame."""
+    if not LOG:
+        return
+    lines = []
+    for line in LOG:
+        blank = not _ANSI.sub("", line).strip()
+        if blank and (not lines or not _ANSI.sub("", lines[-1]).strip()):
+            continue
+        lines.append(line)
+    LOG.clear()
+    while lines and not _ANSI.sub("", lines[-1]).strip():
+        lines.pop()
+    if not lines:
+        return
+    inner = WIDTH - 4
+    print()
+    print(col("+-- ", "c") + col(heading, "w") + col(" " + "-" * (WIDTH - 6 - len(heading)) + "+", "c"))
+    for line in lines:
+        print(col("| ", "c") + line + " " * max(0, inner - vlen(line)) + col(" |", "c"))
+    print(col("+" + "-" * (WIDTH - 2) + "+", "c"))
 
 
 def title(text):
@@ -98,6 +140,7 @@ def chance(bonus, dc):
 
 
 def ask(prompt="> "):
+    flush_log()
     try:
         return input(col(prompt, "c")).strip()
     except EOFError:
@@ -116,6 +159,7 @@ HUD = None  # set to a function returning the party status line; shown above men
 def choose(options, prompt="Choose", hang=0):
     """Numbered menu. Long options wrap; `hang` indents continuation lines further (e.g. to a
     description column)."""
+    flush_log()
     status = HUD() if HUD else None
     if status:
         print(status)
@@ -262,12 +306,12 @@ def ab_phoenix(b, u, t):
 
 
 def ab_hexbolt(b, u, t):
-    b.attack(u, t, dice="2d8", stat="INT", kind="necrotic", verb="hurls a crackling hex at")
+    b.attack(u, t, dice="1d10", stat="INT", kind="necrotic", verb="hurls a crackling hex at")
 
 
 def ab_wither(b, u, t):
     say(f"  {u.name} whispers a word that rots the air around {t.name}.")
-    b.damage(u, t, roll("1d6"), "necrotic")
+    b.damage(u, t, roll("2d6") + max(0, u.m("INT")), "necrotic")
     if t.alive and not b.save(t, "CON", b.dc(u, "INT")):
         b.add_status(t, "weak", 3)
 
@@ -280,7 +324,7 @@ def ab_chain(b, u, t):
 
 
 def ab_siphon(b, u, t):
-    dealt = b.attack(u, t, dice="3d6", stat="INT", kind="necrotic", verb="tears at the soul of")
+    dealt = b.attack(u, t, dice="4d6", stat="INT", kind="necrotic", verb="tears at the soul of")
     if dealt:
         b.heal(u, dealt // 2)
 
@@ -359,7 +403,6 @@ def ab_tongue(b, u, t):
 def ab_coin(b, u, t):
     say(f"  {u.name} flips a lucky coin. Heads, always heads.")
     b.add_status(u, "lucky", 3)
-    u.focus = min(u.max_focus, u.focus + 1)
 
 
 def ab_jackpot(b, u, t):
@@ -377,13 +420,14 @@ ABIL = {
                     desc="2d6 fire to every foe (DEX save for half)."),
     "phoenix": dict(name="Phoenix Blood", cost=3, target="self", fn=ab_phoenix, once=True,
                     desc="Heal 3d8+CON and gain advantage. Once per battle."),
-    "hexbolt": dict(name="Hex Bolt", cost=1, target="enemy", fn=ab_hexbolt, desc="Spell attack, 2d8 necrotic."),
+    "hexbolt": dict(name="Hex Bolt", cost=1, target="enemy", fn=ab_hexbolt,
+                    desc="Spell attack, 1d10 necrotic. Cheap and reliable."),
     "wither": dict(name="Wither", cost=2, target="enemy", fn=ab_wither,
-                   desc="1d6 necrotic; on a failed CON save the target deals half damage."),
+                   desc="2d6+INT necrotic that never misses; on a failed CON save the target deals half damage."),
     "chain": dict(name="Chain Curse", cost=3, target="all", fn=ab_chain,
                   desc="1d8 to every foe; those who fail a CON save are poisoned."),
     "siphon": dict(name="Soul Siphon", cost=3, target="enemy", fn=ab_siphon,
-                   desc="Spell attack, 3d6 necrotic; heal half of it."),
+                   desc="Spell attack, 4d6 necrotic; heal half of it."),
     "mend": dict(name="Grave Mend", cost=2, target="ally", fn=ab_mend, desc="Heal an ally for 2d8+WIS."),
     "chill": dict(name="Grave Chill", cost=2, target="enemy", fn=ab_chill,
                   desc="Attack for 1d10 cold; a failed CON save stuns."),
@@ -403,7 +447,7 @@ ABIL = {
     "tongue": dict(name="Silver Tongue", cost=2, target="enemy", fn=ab_tongue,
                    desc="WIS save or the target is charmed and skips turns until hurt."),
     "coin": dict(name="Lucky Coin", cost=1, target="self", fn=ab_coin,
-                 desc="Advantage on attacks for three rounds, regain 1 focus."),
+                 desc="Advantage on attacks for three rounds."),
     "jackpot": dict(name="Jackpot", cost=3, target="enemy", fn=ab_jackpot,
                     desc="1d12 force damage times a d4. Fortune favours the bold."),
 }
@@ -437,7 +481,7 @@ CLASSES = {
                      abilities={1: ["searing", "cinder"], 2: ["inferno"], 3: ["phoenix"]},
                      desc="A warrior who forged a pact with fire. Heavy armour, big blade, burning strikes."),
     "Hexweaver": dict(primary="INT", secondary="DEX", hit_die=8, focus=8, ac=12, dex_ac=True,
-                      weapon=["Bone wand", "1d6", "INT"], skill="lore",
+                      weapon=["Bone wand", "1d8", "INT"], skill="lore",
                       abilities={1: ["hexbolt", "wither"], 2: ["chain"], 3: ["siphon"]},
                       desc="A scholar of curses. Fragile, but weakens and drains whole groups of foes."),
     "Grave Warden": dict(primary="WIS", secondary="STR", hit_die=8, focus=6, ac=16, dex_ac=False,
@@ -517,6 +561,7 @@ ITEMS = {
 
 MAX_INSPIRATION = 3
 XP_LEVELS = [0, 60, 160, 320, 520]
+PARAGON_XP = 250
 MAX_LEVEL = 5
 
 
@@ -729,7 +774,7 @@ class Battle:
             print(col(label, c))
             for u in self.units:
                 if u.side == side and u.alive:
-                    say("  " + u.line())
+                    print("\n".join(wrap("  " + u.line(), WIDTH, 4)))
 
     # turn flow
     def start_turn(self, u):
@@ -758,12 +803,16 @@ class Battle:
                 del u.status[s]
 
     def run(self):
-        """The battle screen shows its own HP bars, so the menu status line is off meanwhile."""
-        global HUD
+        """The battle screen shows its own HP bars, so the menu status line is off meanwhile.
+        Everything that happens is collected in LOG and shown framed before each of your turns."""
+        global HUD, LOG
         saved, HUD = HUD, None
+        LOG = []
         try:
             return self._run()
         finally:
+            flush_log()
+            LOG = None
             HUD = saved
 
     def _run(self):
@@ -774,8 +823,8 @@ class Battle:
         result = None
         while not result:
             self.round += 1
-            print()
-            section(f"Round {self.round}", "w")
+            say("")
+            say(f"~ Round {self.round} ~", "w")
             for hook in self.hooks:
                 hook(self)
             for u in list(self.order):
@@ -786,7 +835,7 @@ class Battle:
                     continue
                 self.current = u
                 if u is not self.g.player:
-                    print()
+                    say("")
                 if self.start_turn(u):
                     u.turns += 1
                     if u is self.g.player:
@@ -809,6 +858,7 @@ class Battle:
 
     def player_turn(self, p):
         while True:
+            flush_log()
             self.show()
             print()
             print(col(f">> Your turn, {p.name}. What do you do?", "c"))
@@ -844,7 +894,7 @@ class Battle:
 
     def ability_menu(self, p):
         if not p.abilities:
-            say("  You have no abilities.")
+            tell("  You have no abilities.")
             return False
         labels = []
         for key in p.abilities:
@@ -856,17 +906,17 @@ class Battle:
             else:
                 note = ""
             labels.append(ability_label(key) + note)
-        say(f"  You have {col(f'{p.focus}/{p.max_focus} focus', 'b')}.")
+        tell(f"  You have {col(f'{p.focus}/{p.max_focus} focus', 'b')}.")
         i = choose(labels + ["Back"], "Ability", hang=ABILITY_HANG)
         if i == len(p.abilities):
             return False
         key = p.abilities[i]
         a = ABIL[key]
         if a.get("once") and key in p.used:
-            say("  You've already used that this battle.", "r")
+            tell("  You've already used that this battle.", "r")
             return False
         if p.focus < a["cost"]:
-            say("  Not enough focus.", "r")
+            tell("  Not enough focus.", "r")
             return False
         t = None
         if a["target"] == "enemy":
@@ -885,7 +935,7 @@ class Battle:
         inv = self.g.inv
         keys = [k for k in ITEMS if inv.get(k, 0) > 0]
         if not keys:
-            say("  Your pack is empty.")
+            tell("  Your pack is empty.")
             return False
         i = choose([f"{ITEMS[k]['name'] + ' x' + str(inv[k]):<20} {ITEMS[k]['desc']}" for k in keys] + ["Back"],
                    "Item", hang=21)
@@ -1031,15 +1081,15 @@ class Game:
     def party(self):
         return [self.player] + ([self.companion] if self.companion else [])
 
-    def save(self):
+    def save(self, path=None):
         data = dict(player=self.player.to_dict(), companion=self.companion.to_dict() if self.companion else None,
                     gold=self.gold, inv=self.inv, flags=self.flags, chapter=self.chapter, difficulty=self.difficulty)
-        with open(SAVE_FILE, "w", encoding="utf-8") as f:
+        with open(path or SAVE_FILE, "w", encoding="utf-8") as f:
             json.dump(data, f, indent=1)
 
     @classmethod
-    def load(cls):
-        with open(SAVE_FILE, encoding="utf-8") as f:
+    def load(cls, path=None):
+        with open(path or SAVE_FILE, encoding="utf-8") as f:
             d = json.load(f)
         g = cls()
         g.player = Unit.from_dict(d["player"])
@@ -1135,6 +1185,28 @@ class Game:
         say(f"  +{amount} XP ({p.xp} total)", "y")
         while p.level < MAX_LEVEL and p.xp >= XP_LEVELS[p.level]:
             self.level_up()
+        if p.level >= MAX_LEVEL and "endless" in self.flags:
+            while p.xp >= self.paragon_next():
+                self.flags["paragon_next"] = self.paragon_next() + PARAGON_XP
+                self.paragon()
+
+    def paragon_next(self):
+        return self.flags.get("paragon_next", XP_LEVELS[-1] + PARAGON_XP)
+
+    def paragon(self):
+        """Past level 5 (Endless Depths only): small boosts plus a talent, forever."""
+        p = self.player
+        n = self.flags["paragon"] = self.flags.get("paragon", 0) + 1
+        title(f"PARAGON {n}! {p.name} grows beyond mortal limits")
+        p.max_hp += 4
+        p.max_focus += 1
+        say("  +4 max HP, +1 max focus.")
+        self.pick_talent()
+        p.hp, p.focus = p.max_hp, p.max_focus
+        if self.companion:
+            self.companion.max_hp += 3
+            self.companion.hp = self.companion.max_hp
+            say(f"  {self.companion.name} grows stronger too (+3 max HP).")
 
     def gain_gold(self, amount):
         self.gold += amount
@@ -1366,7 +1438,12 @@ class Game:
         print(f"  {'Health':<8} {bar(p.hp, p.max_hp)} {p.hp}/{p.max_hp}")
         print(f"  {'Focus':<8} {bar(p.focus, p.max_focus, c='b')} {p.focus}/{p.max_focus}"
               + col("   pays for abilities", "d"))
-        nxt = f"{XP_LEVELS[p.level]} for level {p.level + 1}" if p.level < MAX_LEVEL else "max level"
+        if p.level < MAX_LEVEL:
+            nxt = f"{XP_LEVELS[p.level]} for level {p.level + 1}"
+        elif "endless" in self.flags:
+            nxt = f"{self.paragon_next()} for Paragon {self.flags.get('paragon', 0) + 1}"
+        else:
+            nxt = "max level"
         print(f"  {'Armour':<8} AC {p.ac:<5}" + col("enemies must roll this or higher to hit you", "d"))
         print(f"  {'XP':<8} {p.xp} / {nxt}")
         print(f"  {'Gold':<8} {col(str(self.gold), 'y')}")
@@ -1499,6 +1576,16 @@ class Game:
             heard.append(left[i])
             say(rumours[left[i]][1])
 
+    def pick_companion(self):
+        say("\nA companion offers to come with you:", "w")
+        keys = ["mira", "tolm", "grik", None]
+        i = choose(["Mira Thornfield, ranger - shoots from afar",
+                    "Brother Tolm, lantern priest - heals the party",
+                    "Grik, goblin rogue - sneaky stabs",
+                    "Go alone"])
+        if keys[i]:
+            self.recruit(keys[i])
+
     def recruit(self, key):
         if self.companion:
             if choose([f"Part ways with {self.companion.name} and take this one", "Keep your current companion"]) == 1:
@@ -1552,12 +1639,12 @@ class Game:
             else:
                 say('"Ooh, scary. Grik has seen scarier in his soup."')
 
-    def shop(self):
+    def shop(self, greeting="Old Wenna squints at you over her jars."):
         stock = dict(ITEMS)
         extras = {"whetstone": ("Grey-iron whetstone", 60, "+2 weapon damage, permanently."),
                   "ring": ("Ring of warding", 80, "+1 AC, permanently.")}
         while True:
-            say(f"\nOld Wenna squints at you over her jars. You have {self.gold} gold.", "w")
+            say(f"\n{greeting} You have {self.gold} gold.", "w")
             keys = list(stock) + [k for k in extras if not self.flags.get(k)]
             labels = [f"{ITEMS[k]['name']:<20} {col(str(ITEMS[k]['price']).rjust(3) + 'g', 'y')}  {ITEMS[k]['desc']} "
                       + col(f"(have {self.inv.get(k, 0)})", "d")
@@ -2048,10 +2135,327 @@ class Game:
         pause()
 
 
+# --------------------------------------------------------- endless depths ---
+
+ENDLESS_SAVE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "endless-save.json")
+ENDLESS_BEST = os.path.join(os.path.dirname(os.path.abspath(__file__)), "endless-best.json")
+ENDLESS_TIERS = [(1, ["wolf", "bandit", "archer"]),
+                 (4, ["bandit", "archer", "skeleton", "wolf"]),
+                 (7, ["skeleton", "thrall", "wolf", "archer"]),
+                 (10, ["skeleton", "thrall", "ghoul", "archer"]),
+                 (14, ["thrall", "ghoul", "skeleton", "ghoul"])]
+ENDLESS_BOSSES = [("Rourke's ghost crew", ["rourke", "bandit", "archer"]),
+                  ("The crypt ghoul's nest", ["ghoul", "skeleton", "skeleton"]),
+                  ("A drowned priestess", ["vell", "thrall"]),
+                  ("An echo of the Drowned King", ["morvane"])]
+
+
+def endless_scores():
+    try:
+        with open(ENDLESS_BEST, encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return []
+
+
+def show_endless_scores():
+    scores = endless_scores()
+    section("Deepest runs")
+    if not scores:
+        say("  Nobody has gone down yet.", "d")
+    for i, s in enumerate(scores, 1):
+        say(f"  {i}. depth {s['depth']:>3}  {s['name']:<16} level {str(s['level']):<6} {s['cls']:<14} "
+            f"{s['difficulty']}")
+
+
+class Endless:
+    """The Endless Depths: room after room, deeper and harder, until you fall or walk away."""
+
+    def __init__(self, game):
+        self.g = game
+        self.st = game.flags.setdefault("endless", {"depth": 0, "supplies": 3})
+
+    @property
+    def depth(self):
+        return self.st["depth"]
+
+    def dc(self, base=10):
+        return min(20, base + self.depth // 3)
+
+    def run(self):
+        global HUD
+        HUD = self.g.hud
+        try:
+            while True:
+                self.st["depth"] += 1
+                self.g.save(ENDLESS_SAVE)
+                self.room()
+                if self.depth % 5 == 0:
+                    self.st["supplies"] += 1
+                    say(f"\n  You find a cache of camp supplies (+1, now {self.st['supplies']}).", "g")
+                if not self.between():
+                    self.finish("You climb back to the surface, alive.")
+                    return
+        except GameOver:
+            self.finish(None)
+            pause()
+
+    # -- rooms
+    def room(self):
+        d = self.depth
+        title(f"THE ENDLESS DEPTHS - DEPTH {d}")
+        if d % 5 == 0:
+            name, kinds = ENDLESS_BOSSES[(d // 5 - 1) % len(ENDLESS_BOSSES)]
+            helpers = 0 if d == 5 else min(len(kinds) - 1, 1 + d // 20)
+            say(f"The air turns cold and heavy. {name} waits here, guarding the way down.", "r")
+            self.battle(kinds[:1 + helpers], can_flee=False, loot=30 + 4 * d)
+            return
+        r = random.random()
+        if r < 0.55:
+            self.ambush()
+        elif r < 0.9:
+            random.choice([self.ev_bridge, self.ev_idol, self.ev_sentries, self.ev_survivor,
+                           self.ev_corridor, self.ev_shrine])()
+        else:
+            self.ev_treasure()
+
+    def pool(self):
+        return [kinds for start, kinds in ENDLESS_TIERS if self.depth >= start][-1]
+
+    def scale(self, b, enemies):
+        d = self.depth
+        for e in enemies:
+            e.max_hp = e.hp = round(e.max_hp * (1 + 0.07 * (d - 1)))
+            e.atk_bonus += (d - 1) // 4
+            e.dmg_bonus += (d - 1) // 5
+            e.base_ac += (d - 1) // 8
+            e.xp = round(e.xp * (1 + 0.04 * d))
+
+    def battle(self, kinds, can_flee=True, loot=0, ambushed=None):
+        def setup(b, enemies):
+            self.scale(b, enemies)
+            if ambushed:
+                def hook(bt):
+                    if bt.round == 1:
+                        say("  You strike while they sleep!", "y")
+                        for e in enemies:
+                            e.status["stun"] = 1
+                b.hooks.append(hook)
+        return self.g.fight(kinds, can_flee=can_flee, setup=setup, loot=loot)
+
+    def ambush(self):
+        n = min(4, 1 + (self.depth + 2) // 4)
+        kinds = [random.choice(self.pool()) for _ in range(n)]
+        names = ", ".join(sorted({make_enemy(k, "normal").name.lower() for k in kinds}))
+        say(f"Shapes move in the dark ahead: {names}. They have seen you.")
+        self.battle(kinds, loot=5 + 2 * self.depth)
+
+    def xp(self):
+        return 15 + 2 * self.depth
+
+    def ev_bridge(self):
+        g = self.g
+        say("A rope bridge sways over a chasm of black water. Half the planks are gone.")
+        i = choose([g.opt("athletics", self.dc(), "Cross it quickly"),
+                    g.opt("survival", self.dc(11), "Find a safer way down the cliff")])
+        skill = ["athletics", "survival"][i]
+        if g.check(skill, self.dc() if i == 0 else self.dc(11)):
+            say("You make it across without a scratch.", "g")
+            g.gain_xp(self.xp())
+        else:
+            say("A rope snaps. You crash against the rocks before you scramble up.", "r")
+            g.hurt_party(f"1d6+{self.depth // 3}", "the fall")
+
+    def ev_idol(self):
+        g = self.g
+        say("A coral idol stands in a niche, whispering in a dead king's voice.")
+        i = choose([g.opt("lore", self.dc(), "Decipher its whispers"),
+                    g.opt("athletics", self.dc(12), "Smash it and see what's inside"), "Leave it alone"])
+        if i == 2:
+            say("You walk on. The whispering follows you for a while.")
+            return
+        if g.check("lore" if i == 0 else "athletics", self.dc() if i == 0 else self.dc(12)):
+            if i == 0:
+                say("It is a prayer of rest. Your mind clears completely.", "g")
+                for u in g.party():
+                    u.focus = u.max_focus
+            else:
+                say("The idol cracks open. Old coins spill out.", "g")
+                g.gain_gold(15 + 3 * self.depth)
+            g.gain_xp(self.xp())
+        else:
+            say("The whispers claw at your thoughts.", "r")
+            g.hurt_party(f"1d6+{self.depth // 4}", "the whispers")
+
+    def ev_sentries(self):
+        g = self.g
+        n = min(4, 1 + (self.depth + 2) // 4)
+        kinds = [random.choice(self.pool()) for _ in range(n)]
+        say(f"{n} figures slump around a dead campfire, asleep. A purse hangs from a belt.")
+        i = choose([g.opt("stealth", self.dc(), "Sneak past and lift the purse"),
+                    "Attack while they sleep (they lose their first turn)", "Back away quietly"])
+        if i == 2:
+            say("You slip away the way you came and find another path down.")
+            return
+        if i == 0:
+            if g.check("stealth", self.dc()):
+                say("Not one of them stirs. The purse is heavy.", "g")
+                g.gain_gold(10 + 3 * self.depth)
+                g.gain_xp(self.xp())
+                return
+            say("A loose stone clatters. Eyes snap open!", "r")
+            self.battle(kinds, loot=5 + 2 * self.depth)
+            return
+        self.battle(kinds, loot=5 + 2 * self.depth, ambushed=True)
+
+    def ev_survivor(self):
+        g = self.g
+        say("A wounded delver sits against the wall, clutching a lantern. \"Help me... or don't.\"")
+        opts, acts = [], []
+        if g.inv.get("potion", 0):
+            opts.append("Give a healing draught")
+            acts.append("give")
+        opts += [g.opt("insight", self.dc(), "Ask what lies below"),
+                 g.opt("intimidation", self.dc(11), "Demand the lantern and the pack"), "Walk on"]
+        acts += ["insight", "rob", "leave"]
+        act = acts[choose(opts)]
+        if act == "give":
+            g.inv["potion"] -= 1
+            say("\"Bless you.\" Pressed into your hand: a lucky charm and a map of the next stair.", "g")
+            g.flags["inspiration"] = min(MAX_INSPIRATION, g.flags.get("inspiration", 0) + 1)
+            say(f"  You gain Inspiration ({g.flags['inspiration']}/{MAX_INSPIRATION}).", "y")
+            g.gain_xp(self.xp() * 2)
+        elif act == "insight":
+            if g.check("insight", self.dc()):
+                say("\"Camp at the third bend; the water there is clean.\" (+1 camp supply)", "g")
+                self.st["supplies"] += 1
+                g.gain_xp(self.xp())
+            else:
+                say("He rambles about crowns and drowning. Nothing useful.")
+        elif act == "rob":
+            if g.check("intimidation", self.dc(11)):
+                say("He hands everything over, shaking.", "y")
+                g.inv["potion"] = g.inv.get("potion", 0) + 1
+                g.gain_gold(10 + 2 * self.depth)
+            else:
+                say("He spits at you and limps off into the dark with his pack.", "r")
+        else:
+            say("You leave him to his lantern.")
+
+    def ev_corridor(self):
+        g = self.g
+        say("A long corridor of carved faces. The floor tiles are not quite level.")
+        if g.check("perception", self.dc()):
+            say("You spot the pressure plates and, behind a loose face, a hidden cache.", "g")
+            k = random.choice(["potion", "tonic", "bomb"])
+            g.inv[k] = g.inv.get(k, 0) + 1
+            say(f"  Inside: {ITEMS[k]['name']}.", "g")
+            g.gain_xp(self.xp())
+        else:
+            say("Click. Darts hiss out of the walls!", "r")
+            g.hurt_party(f"2d4+{self.depth // 3}", "the darts")
+
+    def ev_shrine(self):
+        g = self.g
+        cost = 20 + 3 * self.depth
+        say("A small shrine of the Lantern glows in the dark, untouched by the river.")
+        opts = ["Pray (heals the party fully)"]
+        if g.gold >= cost:
+            opts.append(f"Leave an offering of {cost} gold (+3 max HP for good, and a full heal)")
+        opts.append("Walk past")
+        i = choose(opts)
+        if opts[i].startswith("Pray") or opts[i].startswith("Leave"):
+            if opts[i].startswith("Leave"):
+                g.gold -= cost
+                g.player.max_hp += 3
+                say("The flame flares gold. You feel sturdier. (+3 max HP)", "g")
+            g.full_rest()
+            say("Warm light washes over you. Every wound closes.", "g")
+
+    def ev_treasure(self):
+        g = self.g
+        say("An old chest sits in a dry alcove, its lock rusted through.")
+        loot = random.choice(["potion", "tonic", "bomb", "gold", "gold"])
+        if loot == "gold":
+            g.gain_gold(20 + 4 * self.depth)
+        else:
+            g.inv[loot] = g.inv.get(loot, 0) + 1
+            say(f"  Inside: {ITEMS[loot]['name']}.", "g")
+
+    # -- between rooms
+    def between(self):
+        g = self.g
+        while True:
+            print()
+            say(f"You cleared depth {self.depth}. The stairs lead further down.", "w")
+            opts, acts = [f"Go deeper (depth {self.depth + 1})"], ["deeper"]
+            if self.st["supplies"]:
+                opts.append(f"Make camp ({self.st['supplies']} supplies): heal half your wounds, restore focus")
+                acts.append("camp")
+            if self.depth % 5 == 0:
+                opts.append("Trade with the wandering merchant")
+                acts.append("shop")
+            opts += ["Character sheet", f"Leave the depths and keep your score (depth {self.depth})"]
+            acts += ["sheet", "leave"]
+            act = acts[choose(opts)]
+            if act == "deeper":
+                return True
+            if act == "leave":
+                return False
+            if act == "camp":
+                self.st["supplies"] -= 1
+                for u in g.party():
+                    u.hp = min(u.max_hp, u.hp + u.max_hp // 2)
+                    u.focus = u.max_focus
+                say("You rest by a small fire. Wounds close and minds clear.", "g")
+            elif act == "shop":
+                g.shop("A merchant with a lantern and no shadow spreads out his wares.")
+            else:
+                g.sheet()
+
+    def finish(self, message):
+        g, p = self.g, self.g.player
+        depth = self.depth if message else self.depth - 1
+        if message:
+            say("\n" + message, "g")
+        title(f"THE ENDLESS DEPTHS - {p.name.upper()} REACHED DEPTH {max(depth, 0)}")
+        paragon = g.flags.get("paragon", 0)
+        entry = dict(depth=max(depth, 0), name=p.name[:16], level=f"{p.level}" + (f"+P{paragon}" if paragon else ""),
+                     cls=p.cls, difficulty=g.difficulty)
+        scores = sorted(endless_scores() + [entry], key=lambda s: -s["depth"])[:5]
+        if any(s is entry for s in scores):
+            if scores[0] is entry:
+                say("  A new record!", "y")
+            try:
+                with open(ENDLESS_BEST, "w", encoding="utf-8") as f:
+                    json.dump(scores, f, indent=1)
+            except OSError:
+                pass
+        show_endless_scores()
+        if os.path.exists(ENDLESS_SAVE):
+            os.remove(ENDLESS_SAVE)
+
+
+def start_endless(game=None):
+    """New run (or the story hero, if given), with an intro."""
+    if game is None:
+        game = Game()
+        game.create_character()
+        game.pick_companion()
+    game.flags.setdefault("endless", {"depth": 0, "supplies": 3})
+    title("THE ENDLESS DEPTHS")
+    say("Below the crypt of Morvane the stairs go on, down and down, further than any map. Every depth is "
+        "colder and every foe stronger. Nobody has found the bottom.\n\n"
+        "Every 5th depth a guardian bars the way. You start with 3 camp supplies and find one more after "
+        "each guardian. Walk away whenever you like: your deepest depth goes on the board.")
+    pause()
+    Endless(game).run()
+
+
 HELP = """How to play:
 - Pick options by typing their number and pressing Enter.
-- Purple [Skill DC x, +y] options are skill checks: d20 + your bonus must reach the DC.
-  Trained skills add your proficiency bonus.
+- Purple [Skill DC x, 55%] options are skill checks: d20 + your bonus must reach the DC.
+  The percentage is your chance. Trained skills add your proficiency bonus.
 - Natural 20 on a skill check: critical success and you gain Inspiration (max 3). Spend it to reroll
   a failed check. Natural 1: critical failure, you lose 2 focus.
 - Natural 20 on an attack is a critical hit (double dice). Natural 1 is a fumble: you are left
@@ -2061,7 +2465,11 @@ HELP = """How to play:
   Abilities cost focus. Defending gives +2 AC and 1 focus. You regain half your focus after each fight.
 - Advantage means rolling two d20s and keeping the higher; disadvantage keeps the lower.
 - Talking, sneaking or scaring your way past a fight gives as much XP as winning it.
-- The game saves automatically at the start of each chapter. If you fall, continue from there."""
+- In battle, everything that happened since your last turn is shown in a framed battle log.
+- The game saves automatically at the start of each chapter. If you fall, continue from there.
+- The Endless Depths: an endless run of fights, skill-check events and guardians (every 5th depth),
+  getting harder as you go. Camp supplies heal you between depths. Past level 5 you gain Paragon
+  levels. Leave whenever you like; your deepest depth goes on the board."""
 
 
 def main():
@@ -2074,7 +2482,8 @@ def main():
         say("A small tale of a black river, a dead king and the choices you make.".center(WIDTH), "d")
         print()
         has_save = os.path.exists(SAVE_FILE)
-        opts = ["New game"] + (["Continue"] if has_save else []) + ["How to play", "Quit"]
+        opts = ["New game"] + (["Continue"] if has_save else []) \
+            + ["The Endless Depths (endless mode)", "How to play", "Quit"]
         c = opts[choose(opts)]
         if c == "Quit":
             say("The river keeps your secrets. Farewell.")
@@ -2084,6 +2493,9 @@ def main():
             pause()
             continue
         try:
+            if c.startswith("The Endless"):
+                endless_menu()
+                continue
             if c == "Continue":
                 game = Game.load()
                 say(f"\nWelcome back, {game.player.name}.", "c")
@@ -2091,8 +2503,44 @@ def main():
                 game = Game()
                 game.create_character()
             game.play()
+            HUD = None
+            print()
+            if choose([f"Take {game.player.name} down into the Endless Depths (keeps everything)",
+                       "Back to the menu"], "The story is over. Go on?") == 0:
+                start_endless(game)
         except GameOver:
             pause()
+
+
+def endless_menu():
+    global HUD
+    while True:
+        HUD = None
+        title("THE ENDLESS DEPTHS")
+        say("Down and down, deeper and harder, until you fall or walk away.".center(WIDTH), "d")
+        print()
+        show_endless_scores()
+        print()
+        saved = None
+        if os.path.exists(ENDLESS_SAVE):
+            try:
+                saved = Game.load(ENDLESS_SAVE)
+            except (OSError, ValueError, KeyError):
+                saved = None
+        opts = ["New run"]
+        if saved:
+            opts.append(f"Continue: {saved.player.name}, level {saved.player.level} {saved.player.cls}, "
+                        f"at depth {saved.flags['endless']['depth']}")
+        opts.append("Back")
+        c = opts[choose(opts)]
+        if c == "Back":
+            return
+        if c.startswith("Continue"):
+            saved.flags["endless"]["depth"] -= 1  # the room you were in starts again
+            say(f"\nWelcome back, {saved.player.name}.", "c")
+            Endless(saved).run()
+        else:
+            start_endless()
 
 
 if __name__ == "__main__":

@@ -3,3 +3,5 @@ __pycache__/
 savegame.json
 *-save.json
 explorer-save.json
+endless-best.json
+endless-test-*.json
