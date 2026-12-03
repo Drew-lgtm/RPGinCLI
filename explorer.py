@@ -44,13 +44,15 @@ OBSTACLE_NAMES = {"L": "locked door (key or Athletics check)", "%": "rubble (Ath
                   "+": "door", "^": "trap"}
 TERRAIN_NAMES = {"~": "deep water", "#": "wall"}
 LEGEND_LINES = 3
-LOG_LINES = 3
+LOG_LINES = 4
 LOG_WIDTH = 73  # "| > " + text + " |" = 79 columns
 
 
-def legend_rows():
-    """3 legend lines when the terminal has room (25+ rows), else 2, so the screen fits 80x24."""
-    return LEGEND_LINES if shutil.get_terminal_size((80, 24)).lines >= 25 else LEGEND_LINES - 1
+def layout():
+    """(legend lines, log lines) for the terminal height. The screen is 19 rows plus these two, so:
+    26+ rows -> 3 + 4, 25 rows -> 2 + 4, 24 rows (the minimum) -> 2 + 3."""
+    rows = shutil.get_terminal_size((80, 24)).lines
+    return (3 if rows >= 26 else 2), (4 if rows >= 25 else 3)
 SPAWN = {1: ["wolf", "bandit", "archer"], 2: ["bandit", "archer", "skeleton", "wolf"],
          3: ["skeleton", "thrall", "skeleton", "ghoul"], 4: ["thrall", "ghoul", "skeleton", "ghoul"]}
 
@@ -485,13 +487,14 @@ class Run:
                     row.append(" ")
             text, style = panel[y]
             frame.append("".join(row) + "  " + paint(text.ljust(17), style))
-        rows = legend_rows()
+        rows, log_rows = layout()
         for line in (self.legend(rows) if self.show_legend else [""] * rows):
             frame.append(line + "\033[K")
         # the exploration log, in a frame whose bottom edge carries the key hints
         border = "36"
         frame.append(paint("+-- ", border) + paint("Log", "1") + paint(" " + "-" * (79 - 9) + "+", border))
-        shown = self.log + [("", "", None)] * (LOG_LINES - len(self.log))
+        recent = self.log[-log_rows:]
+        shown = recent + [("", "", None)] * (log_rows - len(recent))
         newest = self.log[-1][2] if self.log else None
         first = next((i for i, entry in enumerate(shown) if entry[2] == newest), None)
         for i, (text, style, n) in enumerate(shown):
