@@ -9,6 +9,7 @@ import random
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+os.environ["DROWNED_CROWN_TEST"] = "1"  # never touch the real achievements file
 import drowned_crown as dc  # noqa: E402
 
 dc.NO_COLOR = True

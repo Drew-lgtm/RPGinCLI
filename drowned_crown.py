@@ -175,6 +175,71 @@ def choose(options, prompt="Choose", hang=0):
         say("  Pick a number from the list.", "d")
 
 
+# ------------------------------------------------------------ achievements ---
+
+ACH_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "achievements.json")
+ACHIEVEMENTS = {
+    "first_win": ("First blood", "Win your first battle."),
+    "nat20": ("Lucky star", "Roll a natural 20 on a skill check."),
+    "fumble": ("Butterfingers", "Fumble an attack with a natural 1."),
+    "weak_spot": ("Weak spot", "Hit an enemy where it is weak."),
+    "diplomat": ("No blood on the bridge", "Get past Rourke's toll bridge without a fight."),
+    "vell": ("Redemption", "Free Sister Vell from the crown."),
+    "kingslayer": ("Kingslayer", "Defeat Morvane, the Drowned King."),
+    "crownbreaker": ("Crownbreaker", "Shatter the crown at the end of the story."),
+    "no_potions": ("Iron will", "Finish the story without drinking a healing draught."),
+    "solo": ("Lone wolf", "Finish the story without a companion."),
+    "legendary": ("Treasure hunter", "Find a legendary item."),
+    "explorer": ("Cartographer", "Finish a run of the map mode."),
+    "depth10": ("Deep diver", "Reach depth 10 of the Endless Depths."),
+    "depth25": ("Abyss walker", "Reach depth 25 of the Endless Depths."),
+    "paragon": ("Beyond mortal", "Reach a Paragon level."),
+}
+NOTIFY = None  # set by the map mode so unlocks show in its log instead of on top of the map
+
+
+def unlocked():
+    try:
+        with open(ACH_FILE, encoding="utf-8") as f:
+            return set(json.load(f))
+    except (OSError, ValueError):
+        return set()
+
+
+def achieve(key):
+    """Unlock an achievement once, for good (test runs never write the file)."""
+    done = unlocked() | ACH_SESSION
+    if key in done:
+        return
+    ACH_SESSION.add(key)
+    if not os.environ.get("DROWNED_CROWN_TEST"):
+        try:
+            with open(ACH_FILE, "w", encoding="utf-8") as f:
+                json.dump(sorted(done | {key}), f)
+        except OSError:
+            pass
+    name, desc = ACHIEVEMENTS[key]
+    text = f"** Achievement unlocked: {name} - {desc} **"
+    if NOTIFY:
+        NOTIFY(text)
+    else:
+        say("  " + text, "y")
+
+
+ACH_SESSION = set()
+
+
+def show_achievements():
+    done = unlocked() | ACH_SESSION
+    title(f"ACHIEVEMENTS  {len(done & set(ACHIEVEMENTS))}/{len(ACHIEVEMENTS)}")
+    for key, (name, desc) in ACHIEVEMENTS.items():
+        if key in done:
+            say_hanging("  " + col(f"[x] {name:<24}", "y") + desc, 31)
+        else:
+            say_hanging("  " + col(f"[ ] {name:<24}", "d") + col(desc, "d"), 31)
+    pause()
+
+
 # ------------------------------------------------------------------- dice ---
 
 def roll(expr):
@@ -454,6 +519,15 @@ ABIL = {
 
 # ----------------------------------------------------------- character data ---
 
+# How each enemy-targeting ability lands, for the % shown in the target menu:
+# hit = stat of an attack roll ("weapon" = your weapon's), auto = never misses, save = (their save, your stat)
+ABIL_AIM = {
+    "searing": dict(hit="weapon", kind="fire"), "hexbolt": dict(hit="INT", kind="necrotic"),
+    "wither": dict(auto=True, kind="necrotic"), "siphon": dict(hit="INT", kind="necrotic"),
+    "chill": dict(hit="WIS", kind="cold"), "backstab": dict(hit="weapon", adv=1),
+    "dice": dict(auto=True, kind="force"), "tongue": dict(save=("WIS", "CHA")),
+    "jackpot": dict(auto=True, kind="force"),
+}
 ABILITY_HANG = 25
 
 
@@ -579,10 +653,95 @@ ITEMS = {
     "bomb": dict(name="Fire bomb", price=25, desc="2d6 fire to every foe (DEX save half)."),
 }
 
+# ---- loot: weapon / armour / trinket, common / rare / legendary
+RARITY = {"common": ("w", 1, 20), "rare": ("c", 2, 60), "legendary": ("y", 3, 150)}  # colour, power, value
+RUNES = [("Flaming", "fire"), ("Frostbitten", "cold"), ("Blessed", "radiant"), ("Venomous", "poison"),
+         ("Thundering", "force"), ("Hungering", "necrotic")]
+ARMOUR = {"common": ["Sturdy leather jerkin", "Padded gambeson", "Riveted vest"],
+          "rare": ["Rune-stitched coat", "Coral mail", "Drowned knight's brigandine"],
+          "legendary": ["Kingsbane plate", "Mantle of the Lantern", "Tidewalker's scale"]}
+TRINKETS = [("Ring of vigour", lambda p: {"hp": 2 + 4 * p}),
+            ("Amulet of focus", lambda p: {"focus": p}),
+            ("Lucky rabbit's foot", lambda p: {"crit": 1, "atk": p - 1}),
+            ("Silver-tongue brooch", lambda p: {"skills": {"persuasion": 1 + p, "intimidation": 1 + p}}),
+            ("Owl-feather pendant", lambda p: {"skills": {"perception": 1 + p, "insight": 1 + p, "lore": 1 + p}}),
+            ("Shadow-step boots", lambda p: {"skills": {"stealth": 1 + p, "athletics": 1 + p}, "ac": p // 3})]
+BAG_SIZE = 8
+
+
+def roll_rarity(quality=0):
+    r = random.random()
+    if quality >= 2:
+        return "legendary"
+    if quality == 1:
+        return "legendary" if r < 0.2 else "rare"
+    return "legendary" if r < 0.05 else "rare" if r < 0.3 else "common"
+
+
+def make_item(rarity, weapon_name, slot=None):
+    slot = slot or random.choice(["weapon", "armour", "trinket", "trinket"])
+    power = RARITY[rarity][1]
+    item = dict(slot=slot, rarity=rarity, value=RARITY[rarity][2])
+    if slot == "weapon":
+        if power == 1:
+            prefix, mods = random.choice([("Keen", dict(atk=1)), ("Heavy", dict(dmg=2))])
+        else:
+            prefix, kind = random.choice(RUNES)
+            mods = dict(atk=power - 1, dmg=power - 1, rider=["1d4" if power == 2 else "1d6", kind])
+        item.update(name=f"{prefix} {weapon_name.lower()}", **mods)
+    elif slot == "armour":
+        item.update(name=random.choice(ARMOUR[rarity]), ac=1 if power < 3 else 2, hp=[0, 0, 5, 8][power])
+        if power == 3:
+            item["resist"] = random.choice(["fire", "cold", "poison", "necrotic"])
+    else:
+        name, fn = random.choice(TRINKETS)
+        item.update(name=name, **fn(power))
+    return item
+
+
+def describe(item):
+    parts = []
+    if item.get("atk"):
+        parts.append(f"+{item['atk']} to hit")
+    if item.get("dmg"):
+        parts.append(f"+{item['dmg']} damage")
+    if item.get("rider"):
+        parts.append(f"+{item['rider'][0]} {item['rider'][1]} on weapon hits")
+    if item.get("ac"):
+        parts.append(f"+{item['ac']} AC")
+    if item.get("hp"):
+        parts.append(f"+{item['hp']} max HP")
+    if item.get("focus"):
+        parts.append(f"+{item['focus']} max focus")
+    if item.get("crit"):
+        parts.append("crits on 1 lower")
+    for skill, v in item.get("skills", {}).items():
+        parts.append(f"+{v} {skill.title()}")
+    if item.get("resist"):
+        parts.append(f"resist {item['resist']}")
+    return ", ".join(parts) or "no effect"
+
+
+def item_name(item):
+    c = RARITY[item["rarity"]][0]
+    return col(item["name"], c) + col(f" ({item['rarity']} {item['slot']})", "d")
+
+
 MAX_INSPIRATION = 3
 XP_LEVELS = [0, 60, 160, 320, 520]
 PARAGON_XP = 250
 MAX_LEVEL = 5
+
+
+# (takes x1.5 from, takes half from). Shown next to each enemy in battle.
+WEAKNESS = {
+    "wolf": (("fire",), ()),
+    "skeleton": (("radiant", "force"), ("poison",)),
+    "thrall": (("fire", "radiant"), ("cold",)),
+    "ghoul": (("radiant", "fire"), ("poison",)),
+    "vell": (("fire",), ("cold",)),
+    "morvane": (("radiant",), ("cold", "poison")),
+}
 
 
 def make_enemy(kind, difficulty):
@@ -608,6 +767,7 @@ def make_enemy(kind, difficulty):
                                 tags=["undead", "boss"]),
     }
     u = data[kind]()
+    u.weak_to, u.resists = (list(x) for x in WEAKNESS.get(kind, ((), ())))
     factor = {"story": 0.6, "normal": 0.85, "tactician": 1.15}[difficulty]
     u.max_hp = u.hp = max(1, round(u.max_hp * factor))
     if difficulty == "tactician":
@@ -688,12 +848,19 @@ class Battle:
     def damage(self, src, t, amount, kind=""):
         if src is not None and "weak" in src.status:
             amount //= 2
-        if kind == "fire" and "fireproof" in t.tags:
+        note = ""
+        if kind and kind in getattr(t, "weak_to", ()):
+            amount = amount * 3 // 2
+            note = " WEAK SPOT!"
+        elif kind and (kind in getattr(t, "resists", ()) or (kind == "fire" and "fireproof" in t.tags)):
             amount //= 2
+            note = " (resisted)"
         amount = max(1, amount)
         t.hp -= amount
-        c = "r" if t.side == "hero" else None
-        say(f"  {t.name} takes {amount}{' ' + kind if kind else ''} damage. ({max(t.hp, 0)}/{t.max_hp})", c)
+        c = "r" if t.side == "hero" else "y" if note == " WEAK SPOT!" else None
+        say(f"  {t.name} takes {amount}{' ' + kind if kind else ''} damage.{note} ({max(t.hp, 0)}/{t.max_hp})", c)
+        if note == " WEAK SPOT!" and src is not None and src.side == "hero":
+            achieve("weak_spot")
         if "charmed" in t.status:
             del t.status["charmed"]
             say(f"  The pain snaps {t.name} out of the charm.")
@@ -709,12 +876,29 @@ class Battle:
                     self.heal(src, roll("1d6"))
         return amount
 
+    @staticmethod
+    def advantage(a, t, adv=0):
+        adv += ("lucky" in a.status) - ("blind" in a.status) - ("veil" in t.status)
+        adv += ("stun" in t.status or "charmed" in t.status or "exposed" in t.status)
+        return max(-1, min(1, adv))
+
+    def hit_chance(self, a, t, stat=None, adv=0):
+        """Chance in % that an attack hits, with advantage, crit range and the Lucky reroll."""
+        if "deadeye" in a.status:
+            return 100
+        stat = stat or a.weapon[2]
+        adv = self.advantage(a, t, adv)
+        bonus = a.m(stat) + a.prof + a.atk_bonus
+        p = sum(1 for r in range(1, 21) if r >= a.crit_range or (r != 1 and r + bonus >= t.ac)) / 20
+        p = 1 - (1 - p) ** 2 if adv > 0 else p * p if adv < 0 else p
+        if "Lucky" in a.talents and "lucky" not in a.used:
+            p = 1 - (1 - p) ** 2
+        return round(p * 100)
+
     def attack(self, a, t, dice=None, stat=None, extra=None, adv=0, kind="", verb="attacks"):
         dice = dice or a.weapon[1]
         stat = stat or a.weapon[2]
-        adv += ("lucky" in a.status) - ("blind" in a.status) - ("veil" in t.status)
-        adv += ("stun" in t.status or "charmed" in t.status or "exposed" in t.status)
-        adv = max(-1, min(1, adv))
+        adv = self.advantage(a, t, adv)
         sure = "deadeye" in a.status
         tag = " with advantage" if adv > 0 else " with disadvantage" if adv < 0 else ""
         bonus = a.m(stat) + a.prof + a.atk_bonus
@@ -742,6 +926,10 @@ class Battle:
         if crit:
             dmg += roll(dice) + (roll(extra) if extra else 0)
         dmg += max(0, a.m(stat)) + (a.dmg_bonus if dice == a.weapon[1] else 0)
+        rider = getattr(a, "rider", None)
+        if rider and dice == a.weapon[1]:
+            dmg += roll(rider[0])
+            kind = kind or rider[1]
         verdict = "NATURAL 20! CRITICAL HIT!" if crit and r == 20 else "CRITICAL HIT!" if crit else "HIT."
         say(f"  {a.name} {verb} {t.name}{tag}. Rolled {r} {bonus:+d} = {r + bonus} vs AC {t.ac}: {verdict}",
             "y" if crit else None)
@@ -750,6 +938,8 @@ class Battle:
     def fumble(self, a):
         """Natural 1 on an attack. Self and friendly-fire damage never knocks anyone out."""
         c = "r" if a.side == "hero" else "g"
+        if a is self.g.player:
+            achieve("fumble")
         others = [x for x in self.allies(a) if x is not a]
         kind = random.randint(1, 4)
         if kind == 2 and not a.focus:
@@ -795,6 +985,22 @@ class Battle:
             for u in self.units:
                 if u.side == side and u.alive:
                     print("\n".join(wrap("  " + u.line(), WIDTH, 4)))
+                    if side == "foe":
+                        print("\n".join(wrap("      " + self.foe_notes(u), WIDTH, 8)))
+
+    def foe_notes(self, u):
+        """'next: axe swing at Aria | weak: fire | resists: cold' under each enemy."""
+        parts = []
+        intent = getattr(u, "intent", None)
+        if intent and not ("stun" in u.status or "charmed" in u.status):
+            parts.append(col("next: ", "d") + col(intent[2], "r" if intent[0] == "tide" else "m"))
+        elif "stun" in u.status or "charmed" in u.status:
+            parts.append(col("next: nothing (can't act)", "d"))
+        if getattr(u, "weak_to", None):
+            parts.append(col("weak: " + ", ".join(u.weak_to), "y"))
+        if getattr(u, "resists", None):
+            parts.append(col("resists: " + ", ".join(u.resists), "d"))
+        return col(" | ", "d").join(parts)
 
     # turn flow
     def start_turn(self, u):
@@ -839,6 +1045,9 @@ class Battle:
         for u in self.units:
             u.status, u.used, u.turns = {}, [], 0
         self.order = sorted(self.units, key=lambda x: d20() + x.m("DEX"), reverse=True)
+        for u in self.units:
+            u.intent = None
+            plan(self, u)
         say("Initiative: " + ", ".join(u.name for u in self.order), "d")
         result = None
         while not result:
@@ -870,11 +1079,41 @@ class Battle:
             u.status = {}
         return result
 
-    def pick_target(self, units, prompt="Target"):
-        if len(units) == 1:
+    def pick_target(self, units, prompt="Target", aim=None):
+        """Choose a unit. With `aim` (attacker, ABIL_AIM-style dict) each enemy shows your odds."""
+        if len(units) == 1 and not aim:
             return units[0]
-        i = choose([u.line() for u in units] + ["Back"], prompt)
+        labels = []
+        for u in units:
+            label = u.line()
+            if aim:
+                label += "  " + self.odds(aim[0], u, aim[1])
+            labels.append(label)
+        i = choose(labels + ["Back"], prompt)
         return None if i == len(units) else units[i]
+
+    def odds(self, a, t, aim):
+        if aim.get("auto"):
+            text, pct = "always hits", None
+        elif aim.get("save"):
+            their, mine = aim["save"]
+            if "boss" in t.tags:
+                return col("immune", "d")
+            need = self.dc(a, mine) - t.m(their)   # they resist on d20 >= need
+            pct = max(5, min(95, (need - 1) * 5))
+            text = f"works {pct}%"
+        else:
+            stat = a.weapon[2] if aim.get("hit") in (None, "weapon") else aim["hit"]
+            pct = self.hit_chance(a, t, stat, aim.get("adv", 0))
+            text = f"hit {pct}%"
+        c = "g" if pct is None or pct >= 65 else "y" if pct >= 40 else "r"
+        out = col(text, c)
+        kind = aim.get("kind")
+        if kind and kind in getattr(t, "weak_to", ()):
+            out += col(f" {kind.upper()} WEAK SPOT", "y")
+        elif kind and kind in getattr(t, "resists", ()):
+            out += col(f" ({kind} resisted)", "d")
+        return out
 
     def player_turn(self, p):
         while True:
@@ -888,7 +1127,8 @@ class Battle:
                 opts.append("Flee")
             c = choose(opts, "Action")
             if c == 0:
-                t = self.pick_target(self.foes(p))
+                rider = getattr(p, "rider", None)
+                t = self.pick_target(self.foes(p), aim=(p, dict(hit="weapon", kind=rider[1] if rider else None)))
                 if t:
                     self.attack(p, t)
                     return None
@@ -940,7 +1180,7 @@ class Battle:
             return False
         t = None
         if a["target"] == "enemy":
-            t = self.pick_target(self.foes(p))
+            t = self.pick_target(self.foes(p), aim=(p, ABIL_AIM.get(key, dict(auto=True))))
         elif a["target"] == "ally":
             t = self.pick_target(self.allies(p), "Ally")
         if a["target"] in ("enemy", "ally") and t is None:
@@ -966,6 +1206,7 @@ class Battle:
             t = self.pick_target(self.allies(p), "Ally")
             if not t:
                 return False
+            self.g.flags["potions_used"] = self.g.flags.get("potions_used", 0) + 1
             say(f"  {p.name} uncorks a healing draught for {t.name}.")
             self.heal(t, roll("2d4+4"))
         elif k == "tonic":
@@ -989,44 +1230,57 @@ def pick_victim(b, u):
     return random.choice(foes)
 
 
-def ai_brute(b, u):
-    b.attack(u, pick_victim(b, u), verb="attacks")
+# Enemies plan their next move in advance (shown to the player as "next: ..."), then carry it out.
+# A plan is (action, target, text); if the target has fallen by then, a new one is picked.
 
-
-def ai_chief(b, u):
+def plan_brute(b, u):
     t = pick_victim(b, u)
-    if u.turns % 3 == 1:
-        say(f"  {u.name} flings a fistful of sand at {t.name}'s eyes!")
-        if not b.save(t, "DEX", 13):
-            b.add_status(t, "blind", 2)
-    else:
-        b.attack(u, t, verb="swings his axe at")
+    return ("attack", t, f"attack {t.name}")
 
 
-def ai_ghoul(b, u):
+def plan_chief(b, u):
     t = pick_victim(b, u)
-    if b.attack(u, t, verb="rakes its claws across") and t.alive and not b.save(t, "CON", 12):
-        say("  The ghoul's touch locks your muscles.")
-        b.add_status(t, "stun", 1)
+    if (u.turns + 1) % 3 == 1:
+        return ("sand", t, f"throw sand in {t.name}'s eyes (blinds)")
+    return ("axe", t, f"axe swing at {t.name}")
 
 
-def ai_witch(b, u):
+def plan_ghoul(b, u):
+    t = pick_victim(b, u)
+    return ("claw", t, f"claw {t.name} (can paralyse)")
+
+
+def plan_witch(b, u):
     hurt = [x for x in b.allies(u) if x.hp < x.max_hp / 2]
     if hurt and random.random() < 0.5:
-        t = hurt[0]
-        say(f"  {u.name} sings a drowned hymn over {t.name}.")
-        b.heal(t, roll("2d6+3"))
-    elif random.random() < 0.6:
-        b.attack(u, pick_victim(b, u), dice="2d8", stat="INT", kind="cold", verb="hurls black water at")
-    else:
-        t = pick_victim(b, u)
-        say(f"  {u.name} whispers to the water in {t.name}'s lungs.")
-        if not b.save(t, "CON", b.dc(u, "INT")):
-            b.add_status(t, "weak", 2)
+        return ("hymn", hurt[0], f"heal {hurt[0].name}")
+    t = pick_victim(b, u)
+    if random.random() < 0.6:
+        return ("water", t, f"black water at {t.name} (cold)")
+    return ("drown", t, f"curse {t.name} (weakens)")
 
 
-def ai_morvane(b, u):
-    if u.hp <= u.max_hp // 2 and "phase2" not in u.used:
+def plan_morvane(b, u):
+    if (u.turns + 1) % 3 == 0:
+        return ("tide", None, "TIDE OF SOULS - hits everyone (cold)")
+    t = pick_victim(b, u)
+    if random.random() < 0.3:
+        return ("lungs", t, f"drown {t.name} (cold, can stun)")
+    return ("trident", t, f"trident thrust at {t.name}")
+
+
+PLANS = {"brute": plan_brute, "chief": plan_chief, "ghoul": plan_ghoul, "witch": plan_witch,
+         "morvane": plan_morvane}
+
+
+def plan(b, u):
+    if u.alive and b.foes(u) and u.ai in PLANS:
+        u.intent = PLANS[u.ai](b, u)
+
+
+def act_on_plan(b, u):
+    """Carry out the enemy's announced move, then plan the next one."""
+    if u.ai == "morvane" and u.hp <= u.max_hp // 2 and "phase2" not in u.used:
         u.used.append("phase2")
         say("\n  Morvane roars, and the black pool boils. Drowned courtiers claw their way out!", "r")
         for _ in range(2):
@@ -1034,19 +1288,54 @@ def ai_morvane(b, u):
             th.name = "Drowned Courtier"
             th.max_hp = th.hp = max(8, th.max_hp - 6)
             b.summon(th)
+            plan(b, th)
+        plan(b, u)
         return
-    if u.turns % 3 == 0:
-        say("  Morvane lifts the trident: TIDE OF SOULS! Screaming water floods the chamber.", "r")
-        for t in b.foes(u):
-            b.area(u, t, "2d6", "CHA", "WIS", kind="cold")
-    elif random.random() < 0.3:
+    if not getattr(u, "intent", None):
+        plan(b, u)
+    action, t, _ = u.intent
+    if action == "hymn":
+        if not (t and t.alive):
+            hurt = [x for x in b.allies(u) if x.hp < x.max_hp]
+            t = min(hurt, key=lambda x: x.hp) if hurt else None
+    elif action != "tide" and not (t and t.alive):
         t = pick_victim(b, u)
+    if action == "attack":
+        b.attack(u, t, verb="attacks")
+    elif action == "sand":
+        say(f"  {u.name} flings a fistful of sand at {t.name}'s eyes!")
+        if not b.save(t, "DEX", 13):
+            b.add_status(t, "blind", 2)
+    elif action == "axe":
+        b.attack(u, t, verb="swings his axe at")
+    elif action == "claw":
+        if b.attack(u, t, verb="rakes its claws across") and t.alive and not b.save(t, "CON", 12):
+            say("  The ghoul's touch locks the muscles.")
+            b.add_status(t, "stun", 1)
+    elif action == "hymn":
+        if t:
+            say(f"  {u.name} sings a drowned hymn over {t.name}.")
+            b.heal(t, roll("2d6+3"))
+        else:
+            b.attack(u, pick_victim(b, u), dice="2d8", stat="INT", kind="cold", verb="hurls black water at")
+    elif action == "water":
+        b.attack(u, t, dice="2d8", stat="INT", kind="cold", verb="hurls black water at")
+    elif action == "drown":
+        say(f"  {u.name} whispers to the water in {t.name}'s lungs.")
+        if not b.save(t, "CON", b.dc(u, "INT")):
+            b.add_status(t, "weak", 2)
+    elif action == "tide":
+        say("  Morvane lifts the trident: TIDE OF SOULS! Screaming water floods the chamber.", "r")
+        for x in b.foes(u):
+            b.area(u, x, "2d6", "CHA", "WIS", kind="cold")
+    elif action == "lungs":
         say(f"  Morvane points at {t.name}. Water fills their lungs.")
         b.damage(u, t, roll("1d8"), "cold")
         if t.alive and not b.save(t, "CON", 14):
             b.add_status(t, "stun", 1)
     else:
-        b.attack(u, pick_victim(b, u), verb="drives the black trident at")
+        b.attack(u, t, verb="drives the black trident at")
+    plan(b, u)
 
 
 def ai_archer(b, u):
@@ -1067,7 +1356,9 @@ def ai_healer(b, u):
     else:
         undead = [e for e in b.foes(u) if "undead" in e.tags]
         t = random.choice(undead) if undead and random.random() < 0.5 else pick_victim(b, u)
-        b.attack(u, t, extra="1d4" if "undead" in t.tags else None, verb="smites")
+        undead = "undead" in t.tags
+        b.attack(u, t, extra="1d4" if undead else None, kind="radiant" if undead else "",
+                 verb="turns lantern light on" if undead else "smites")
 
 
 def ai_rogue(b, u):
@@ -1077,8 +1368,8 @@ def ai_rogue(b, u):
         b.add_status(t, "poison", 2)
 
 
-AI = {"brute": ai_brute, "chief": ai_chief, "ghoul": ai_ghoul, "witch": ai_witch, "morvane": ai_morvane,
-      "archer": ai_archer, "healer": ai_healer, "rogue": ai_rogue}
+AI = {"brute": act_on_plan, "chief": act_on_plan, "ghoul": act_on_plan, "witch": act_on_plan,
+      "morvane": act_on_plan, "archer": ai_archer, "healer": ai_healer, "rogue": ai_rogue}
 
 
 class GameOver(Exception):
@@ -1155,7 +1446,7 @@ class Game:
             bonus += 3
         if stat == "WIS" and "keen_senses" in p.tags:
             bonus += 2
-        return bonus
+        return bonus + self.flags.get("skill_gear", {}).get(skill, 0)
 
     def opt(self, skill, dc, text):
         """A dialogue option with a skill check: [Persuasion DC 14, 45%] text"""
@@ -1185,6 +1476,7 @@ class Game:
 
     def crit_success(self):
         """Natural 20 on a skill check: gain Inspiration (max 3), spendable to reroll a failed check."""
+        achieve("nat20")
         n = self.flags.get("inspiration", 0)
         if n >= MAX_INSPIRATION:
             self.player.focus = min(self.player.max_focus, self.player.focus + 2)
@@ -1217,6 +1509,7 @@ class Game:
         """Past level 5 (Endless Depths only): small boosts plus a talent, forever."""
         p = self.player
         n = self.flags["paragon"] = self.flags.get("paragon", 0) + 1
+        achieve("paragon")
         title(f"PARAGON {n}! {p.name} grows beyond mortal limits")
         p.max_hp += 4
         p.max_focus += 1
@@ -1241,6 +1534,122 @@ class Game:
     def full_rest(self):
         for u in self.party():
             u.hp, u.focus = u.max_hp, u.max_focus
+
+    # ---- equipment
+    def gear(self):
+        return self.flags.setdefault("gear", {})
+
+    def bag(self):
+        return self.flags.setdefault("bag", [])
+
+    def apply_item(self, item, sign):
+        p = self.player
+        p.atk_bonus += sign * item.get("atk", 0)
+        p.dmg_bonus += sign * item.get("dmg", 0)
+        p.base_ac += sign * item.get("ac", 0)
+        p.crit_range -= sign * item.get("crit", 0)
+        p.max_hp += sign * item.get("hp", 0)
+        p.max_focus += sign * item.get("focus", 0)
+        if sign > 0:
+            p.hp += item.get("hp", 0)
+            p.focus += item.get("focus", 0)
+        p.hp = max(1, min(p.hp, p.max_hp))
+        p.focus = max(0, min(p.focus, p.max_focus))
+        if item.get("rider"):
+            p.rider = item["rider"] if sign > 0 else None
+        if item.get("resist"):
+            res = list(getattr(p, "resists", []))
+            if sign > 0:
+                res.append(item["resist"])
+            elif item["resist"] in res:
+                res.remove(item["resist"])
+            p.resists = res
+        skills = self.flags.setdefault("skill_gear", {})
+        for skill, v in item.get("skills", {}).items():
+            skills[skill] = skills.get(skill, 0) + sign * v
+
+    def equip(self, item):
+        old = self.gear().get(item["slot"])
+        if old:
+            self.apply_item(old, -1)
+            self.bag().append(old)
+        self.apply_item(item, +1)
+        self.gear()[item["slot"]] = item
+        if item in self.bag():
+            self.bag().remove(item)
+        say(f"  You equip {item_name(item)}.", "g")
+
+    def unequip(self, slot):
+        item = self.gear().pop(slot, None)
+        if item:
+            self.apply_item(item, -1)
+            self.bag().append(item)
+            say(f"  You take off {item_name(item)} and put it in your bag.")
+
+    def find_item(self, quality=0, item=None):
+        """A piece of gear turns up: compare it with what you wear, then equip, bag or leave it."""
+        item = item or make_item(roll_rarity(quality), self.player.weapon[0])
+        if item["rarity"] == "legendary":
+            achieve("legendary")
+        print()
+        say("  You found " + item_name(item) + ("!" if item["rarity"] != "common" else "."), "w")
+        say_hanging("    " + describe(item), 4)
+        old = self.gear().get(item["slot"])
+        if old:
+            say_hanging(col(f"    Now wearing: {old['name']} - {describe(old)}", "d"), 6)
+        opts, acts = ["Equip it" + (f" (your {old['name']} goes to the bag)" if old else "")], ["equip"]
+        if len(self.bag()) < BAG_SIZE:
+            opts.append(f"Put it in your bag ({len(self.bag())}/{BAG_SIZE})")
+            acts.append("bag")
+        opts.append("Leave it")
+        acts.append("leave")
+        act = acts[choose(opts)]
+        if act == "equip":
+            self.equip(item)
+            while len(self.bag()) > BAG_SIZE:
+                dropped = self.bag().pop(0)
+                say(f"  Your bag is full: you leave {dropped['name']} behind.", "d")
+        elif act == "bag":
+            self.bag().append(item)
+            say("  Into the bag it goes.")
+
+    def equipment_menu(self):
+        while True:
+            print()
+            section("Equipment")
+            for slot in ("weapon", "armour", "trinket"):
+                item = self.gear().get(slot)
+                text = f"{item_name(item)} - {describe(item)}" if item else col("(nothing)", "d")
+                say_hanging(f"  {slot.title():<8} {text}", 11)
+            bag = self.bag()
+            say(f"\n  Bag ({len(bag)}/{BAG_SIZE}):" + ("" if bag else col(" empty", "d")))
+            for it in bag:
+                say_hanging(f"    {item_name(it)} - {describe(it)}", 6)
+            opts, acts = [], []
+            if bag:
+                opts.append("Equip something from the bag")
+                acts.append("equip")
+                opts.append("Throw something away")
+                acts.append("drop")
+            for slot in ("weapon", "armour", "trinket"):
+                if self.gear().get(slot) and len(bag) < BAG_SIZE:
+                    opts.append(f"Take off your {slot}")
+                    acts.append("off:" + slot)
+            opts.append("Back")
+            acts.append("back")
+            act = acts[choose(opts)]
+            if act == "back":
+                return
+            if act.startswith("off:"):
+                self.unequip(act[4:])
+                continue
+            i = choose([f"{item_name(it)} - {describe(it)}" for it in bag] + ["Back"], "Which")
+            if i == len(bag):
+                continue
+            if act == "equip":
+                self.equip(bag[i])
+            else:
+                say(f"  You throw away {bag.pop(i)['name']}.")
 
     def level_up(self):
         p = self.player
@@ -1285,12 +1694,13 @@ class Game:
             j = choose([stat_label(s, primary, secondary, f"{STAT_NAMES[s]} ({p.stats[s]})") for s in STATS],
                        "Ability")
             s = STATS[j]
-            before = p.m("CON")
+            before_con, before_dex = p.m("CON"), min(p.m("DEX"), 4)
             p.stats[s] = min(20, p.stats[s] + 2)
             if s == "CON":
-                p.max_hp += (p.m("CON") - before) * p.level
+                p.max_hp += (p.m("CON") - before_con) * p.level
             if s == "DEX" and CLASSES[p.cls]["dex_ac"]:
-                p.base_ac = CLASSES[p.cls]["ac"] + min(p.m("DEX"), 4)
+                # add only the change, so gear, talents and charms that raise AC are kept
+                p.base_ac += min(p.m("DEX"), 4) - before_dex
             return
         t = offer[i]
         p.talents.append(t)
@@ -1306,7 +1716,7 @@ class Game:
         elif t == "Keen Edge":
             p.crit_range = 19
 
-    def fight(self, kinds, can_flee=True, setup=None, loot=0):
+    def fight(self, kinds, can_flee=True, setup=None, loot=0, drop=0.3, quality=0):
         enemies = [make_enemy(k, self.difficulty) for k in kinds]
         b = Battle(self, enemies, can_flee)
         if setup:
@@ -1319,9 +1729,14 @@ class Game:
             return result
         print()
         say("Victory!", "g")
+        achieve("first_win")
+        if "morvane" in kinds:
+            achieve("kingslayer")
         self.gain_xp(sum(e.xp for e in b.units if e.side == "foe"))
         if loot:
             self.gain_gold(loot + random.randint(0, 10))
+        if random.random() < drop:
+            self.find_item(quality)
         for u in self.party():
             if not u.alive:
                 u.hp = 1
@@ -1498,6 +1913,9 @@ class Game:
         section("Weapon")
         to_hit = p.m(p.weapon[2]) + p.prof + p.atk_bonus
         dmg = f"{p.weapon[1]}{max(0, p.m(p.weapon[2])) + p.dmg_bonus:+d}"
+        rider = getattr(p, "rider", None)
+        if rider:
+            dmg += f" +{rider[0]} {rider[1]}"
         print(f"  {p.weapon[0]:<22} to hit {to_hit:+d}   damage {dmg}   uses {STAT_NAMES[p.weapon[2]]}")
 
         print()
@@ -1525,6 +1943,13 @@ class Game:
                 say_hanging(f"  {name:<18} {desc}", 21)
 
         print()
+        section(f"Equipment  {col(f'(bag {len(self.bag())}/{BAG_SIZE})', 'd')}")
+        for slot in ("weapon", "armour", "trinket"):
+            item = self.gear().get(slot)
+            text = f"{item_name(item)} - {describe(item)}" if item else col("(nothing yet)", "d")
+            say_hanging(f"  {slot.title():<8} {text}", 11)
+
+        print()
         section("Pack")
         items = [f"{ITEMS[k]['name']} x{v}" for k, v in self.inv.items() if v]
         say("  " + (",  ".join(items) if items else "empty"))
@@ -1536,6 +1961,9 @@ class Game:
             print(f"  {c.name:<22} {bar(c.hp, c.max_hp, 12)} HP {c.hp}/{c.max_hp}   AC {c.ac}   "
                   f"{c.weapon[0]} ({c.weapon[1]})")
         print()
+        if self.gear() or self.bag():
+            if choose(["Back", "Manage equipment"]) == 1:
+                self.equipment_menu()
 
     def _skill_cell(self, skill):
         b = self.skill_bonus(skill)
@@ -1685,9 +2113,19 @@ class Game:
                       + col(f"(have {self.inv.get(k, 0)})", "d")
                       if k in ITEMS else
                       f"{extras[k][0]:<20} {col(str(extras[k][1]).rjust(3) + 'g', 'y')}  {extras[k][2]}" for k in keys]
-            i = choose(labels + ["Leave"], "Buy", hang=27)
-            if i == len(keys):
+            sell = ["Sell gear from your bag"] if self.bag() else []
+            i = choose(labels + sell + ["Leave"], "Buy", hang=27)
+            if i == len(keys) + len(sell):
                 return
+            if i == len(keys):
+                bag = self.bag()
+                j = choose([f"{item_name(it)} - {col(str(it['value'] // 2) + 'g', 'y')}" for it in bag] + ["Back"],
+                           "Sell")
+                if j < len(bag):
+                    it = bag.pop(j)
+                    self.gold += it["value"] // 2
+                    say(f"  Sold {it['name']} for {it['value'] // 2} gold.", "y")
+                continue
             k = keys[i]
             price = ITEMS[k]["price"] if k in ITEMS else extras[k][1]
             if self.gold < price:
@@ -1711,6 +2149,8 @@ class Game:
         i = choose(["Take the Mill Road and its bridge", self.opt("survival", 12, "Pick your way through the marsh")])
         if i == 0:
             self.road_bridge()
+            if not self.flags.get("bridge_fought"):
+                achieve("diplomat")
         else:
             self.road_marsh()
         self.road_pilgrim()
@@ -1777,7 +2217,8 @@ class Game:
                 say("A rotten plank cracks under you. \"Well, well. A rat under my bridge.\"")
         gang = {"story": ["bandit", "rourke"], "normal": ["bandit", "archer", "rourke"],
                 "tactician": ["bandit", "bandit", "archer", "rourke"]}[self.difficulty]
-        result = self.fight(gang, loot=30)
+        self.flags["bridge_fought"] = True
+        result = self.fight(gang, loot=30, drop=1.0, quality=1)
         if result == "fled":
             say("You flee back down the road and take the marsh path instead.")
             self.road_marsh(check=False)
@@ -2015,7 +2456,7 @@ class Game:
                 return
             elif act == "open":
                 say("The lid crashes down and a GHOUL lunges out, starving for a hundred years!", "r")
-                self.fight(["ghoul"], can_flee=False)
+                self.fight(["ghoul"], can_flee=False, drop=1.0)
                 say("Under the ghoul's nest, among the bones, lies a coral charm.")
                 self.give_charm()
                 return
@@ -2068,14 +2509,17 @@ class Game:
                         "like glass, and from deep in the pool comes a roar of pain.\n"
                         '"He has lost my strength," she gasps. "Go. I will help you as I can."', "g")
                     self.flags["vell_freed"] = True
+                    achieve("vell")
                     self.gain_xp(100)
+                    say("  Vell presses her coral-bound reliquary into your hands.", "c")
+                    self.find_item(quality=1)
                     pause()
                     return
                 say("\"Lies!\" The two voices become one. \"KNEEL!\"", "r")
                 break
             else:
                 break
-        self.fight(["vell", "thrall"], can_flee=False, loot=40)
+        self.fight(["vell", "thrall"], can_flee=False, loot=40, drop=1.0, quality=1)
         self.flags["vell_dead"] = True
         say("Vell sinks into the shallows. Her last breath sounds, strangely, like relief.")
         pause()
@@ -2110,7 +2554,7 @@ class Game:
                         bt.heal(u, roll("2d8"))
             b.hooks.append(hook)
 
-        self.fight(["morvane"], can_flee=False, setup=setup)
+        self.fight(["morvane"], can_flee=False, setup=setup, drop=1.0, quality=2)
         say("Morvane comes apart into ordinary river water. It splashes to the floor, warm for the first "
             "time in three weeks. Only the crown remains, black coral, lying in the shallows.")
 
@@ -2165,6 +2609,13 @@ class Game:
             say("\n" + l)
         p = self.player
         title("THE END")
+        if act == "shatter":
+            achieve("crownbreaker")
+        if self.chapter == 6:  # the story itself (the map mode borrows this ending too)
+            if not self.flags.get("potions_used"):
+                achieve("no_potions")
+            if not self.companion:
+                achieve("solo")
         say(f"{p.name}, level {p.level} {p.origin} {p.cls}. {p.xp} XP, {self.gold} gold.")
         say("Thanks for playing The Drowned Crown.", "c")
         pause()
@@ -2225,6 +2676,10 @@ class Endless:
                 self.st["depth"] += 1
                 self.g.save(ENDLESS_SAVE)
                 self.room()
+                if self.depth >= 10:
+                    achieve("depth10")
+                if self.depth >= 25:
+                    achieve("depth25")
                 if self.depth % 5 == 0:
                     self.st["supplies"] += 1
                     say(f"\n  You find a cache of camp supplies (+1, now {self.st['supplies']}).", "g")
@@ -2243,7 +2698,8 @@ class Endless:
             name, kinds = ENDLESS_BOSSES[(d // 5 - 1) % len(ENDLESS_BOSSES)]
             helpers = 0 if d == 5 else min(len(kinds) - 1, 1 + d // 20)
             say(f"The air turns cold and heavy. {name} waits here, guarding the way down.", "r")
-            self.battle(kinds[:1 + helpers], can_flee=False, loot=30 + 4 * d)
+            self.battle(kinds[:1 + helpers], can_flee=False, loot=30 + 4 * d, drop=1.0,
+                        quality=2 if d >= 15 else 1)
             return
         r = random.random()
         if r < 0.55:
@@ -2266,7 +2722,7 @@ class Endless:
             e.base_ac += (d - 1) // 8
             e.xp = round(e.xp * (1 + 0.04 * d))
 
-    def battle(self, kinds, can_flee=True, loot=0, ambushed=None):
+    def battle(self, kinds, can_flee=True, loot=0, ambushed=None, drop=0.3, quality=0):
         def setup(b, enemies):
             self.scale(b, enemies)
             if ambushed:
@@ -2276,7 +2732,7 @@ class Endless:
                         for e in enemies:
                             e.status["stun"] = 1
                 b.hooks.append(hook)
-        return self.g.fight(kinds, can_flee=can_flee, setup=setup, loot=loot)
+        return self.g.fight(kinds, can_flee=can_flee, setup=setup, loot=loot, drop=drop, quality=quality)
 
     def ambush(self):
         n = min(4, 1 + (self.depth + 2) // 4)
@@ -2410,9 +2866,11 @@ class Endless:
     def ev_treasure(self):
         g = self.g
         say("An old chest sits in a dry alcove, its lock rusted through.")
-        loot = random.choice(["potion", "tonic", "bomb", "gold", "gold"])
+        loot = random.choice(["potion", "tonic", "bomb", "gold", "gear", "gear"])
         if loot == "gold":
             g.gain_gold(20 + 4 * self.depth)
+        elif loot == "gear":
+            g.find_item(quality=1 if self.depth >= 8 else 0)
         else:
             g.inv[loot] = g.inv.get(loot, 0) + 1
             say(f"  Inside: {ITEMS[loot]['name']}.", "g")
@@ -2501,6 +2959,10 @@ HELP = """How to play:
 - Advantage means rolling two d20s and keeping the higher; disadvantage keeps the lower.
 - Talking, sneaking or scaring your way past a fight gives as much XP as winning it.
 - In battle, everything that happened since your last turn is shown in a framed battle log.
+- Each enemy shows its next move ("next: ...") and its weak spots and resistances. A weak spot takes
+  x1.5 damage, a resistance halves it. Target menus show your chance to hit each enemy.
+- Gear (weapon, armour, trinket) drops from fights and chests: common, rare or legendary. Manage it
+  from the character sheet. Achievements are listed on the main menu.
 - The game saves automatically at the start of each chapter. If you fall, continue from there.
 - The Endless Depths: an endless run of fights, skill-check events and guardians (every 5th depth),
   getting harder as you go. Camp supplies heal you between depths. Past level 5 you gain Paragon
@@ -2517,12 +2979,17 @@ def main():
         say("A small tale of a black river, a dead king and the choices you make.".center(WIDTH), "d")
         print()
         has_save = os.path.exists(SAVE_FILE)
+        n_done = len((unlocked() | ACH_SESSION) & set(ACHIEVEMENTS))
         opts = ["New game"] + (["Continue"] if has_save else []) \
-            + ["The Endless Depths (endless mode)", "How to play", "Quit"]
+            + ["The Endless Depths (endless mode)", f"Achievements ({n_done}/{len(ACHIEVEMENTS)})",
+               "How to play", "Quit"]
         c = opts[choose(opts)]
         if c == "Quit":
             say("The river keeps your secrets. Farewell.")
             return
+        if c.startswith("Achievements"):
+            show_achievements()
+            continue
         if c == "How to play":
             say(HELP)
             pause()

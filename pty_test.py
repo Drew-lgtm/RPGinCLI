@@ -11,6 +11,7 @@ import sys
 import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+os.environ["DROWNED_CROWN_TEST"] = "1"  # the game it starts never touches the real achievements file
 SAVE = os.path.join(HERE, "explorer-save.json")
 
 

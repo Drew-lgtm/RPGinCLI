@@ -378,8 +378,10 @@ class Run:
     def enter_screen(self):
         sys.stdout.write("\033[2J\033[H\033[?25l")
         sys.stdout.flush()
+        dc.NOTIFY = lambda text: self.msg(text, "1;33")  # achievements go to the framed log
 
     def leave_screen(self):
+        dc.NOTIFY = None
         sys.stdout.write("\033[0m\033[2J\033[H\033[?25h")
         sys.stdout.flush()
         flush_keys()
@@ -653,6 +655,7 @@ class Run:
             t = hurt[dc.choose([f"{u.name} ({u.hp}/{u.max_hp})" for u in hurt], "Heal who")]
             self.enter_screen()
         g.inv["potion"] -= 1
+        g.flags["potions_used"] = g.flags.get("potions_used", 0) + 1
         amt = min(dc.roll("2d4+4"), t.max_hp - t.hp)
         t.hp += amt
         self.msg(f"{t.name} drinks a healing draught and recovers {amt} HP.", "32")
@@ -767,11 +770,14 @@ class Run:
             self.leave_for(lambda: (dc.say("Vault found! +15 XP.", "y"), g.gain_xp(15), dc.pause()))
             return
         r = self.rng.random()
-        if r < 0.4:
+        if r < 0.35:
+            self.msg("The chest holds a piece of gear.", "1;36")
+            self.leave_for(lambda: (g.find_item(quality=1 if self.floor >= 4 else 0), dc.pause()))
+        elif r < 0.55:
             amt = self.rng.randint(10, 25) * self.floor
             g.gold += amt
             self.msg(f"The chest holds {amt} gold.", "1;33")
-        elif r < 0.65:
+        elif r < 0.7:
             g.inv["potion"] = g.inv.get("potion", 0) + 1
             self.msg("The chest holds a healing draught.", "32")
         elif r < 0.8:
@@ -952,14 +958,16 @@ class Run:
                     dc.say("\"I... am not his.\" Vell wrenches her wrists free. The chains shatter like glass and "
                            "from deep below comes a roar of pain. \"Go. I will help you as I can.\"", "g")
                     g.flags["vell_freed"] = True
+                    dc.achieve("vell")
                     g.gain_xp(100)
                     f.mobs.remove(mob)
+                    g.find_item(quality=1)
                     dc.pause()
                     break
                 dc.say("\"Lies!\" The two voices become one. \"KNEEL!\"", "r")
                 act = "fight"
             if act == "fight":
-                g.fight(["vell", "thrall"], can_flee=False, loot=40)
+                g.fight(["vell", "thrall"], can_flee=False, loot=40, drop=1.0, quality=1)
                 f.mobs.remove(mob)
                 g.flags["vell_dead"] = True
                 dc.say("Vell sinks into the shallows. Her last breath sounds, strangely, like relief.")
@@ -970,6 +978,7 @@ class Run:
 
     def finish(self):
         self.leave_screen()
+        dc.achieve("explorer")
         self.g.ch_epilogue()
         if os.path.exists(SAVE):
             os.remove(SAVE)
@@ -1042,11 +1051,15 @@ def main():
         dc.title("THE DROWNED CROWN - EXPLORER")
         dc.say("Five floors under the black river. Walk, fight, and find the crown.".center(dc.WIDTH), "d")
         print()
+        n_done = len((dc.unlocked() | dc.ACH_SESSION) & set(dc.ACHIEVEMENTS))
         opts = ["New run"] + (["Continue (from the start of your last floor)"] if os.path.exists(SAVE) else []) \
-            + ["How to play", "Quit"]
+            + [f"Achievements ({n_done}/{len(dc.ACHIEVEMENTS)})", "How to play", "Quit"]
         c = opts[dc.choose(opts)]
         if c == "Quit":
             return
+        if c.startswith("Achievements"):
+            dc.show_achievements()
+            continue
         if c == "How to play":
             dc.say(HELP)
             dc.pause()

@@ -58,6 +58,19 @@ python explorer.py
   - **Attacks:** a natural 20 is a critical hit. A natural 1 is a fumble: you're left exposed, lose focus, hit an ally or hurt yourself. Enemies fumble too.
   - **Saving throws:** a natural 20 always resists and a natural 1 always fails.
 - **Combat:** turn-based d20 fights with initiative, AC, advantage/disadvantage, criticals, saving throws, focus-cost abilities, and status effects (burn, poison, stun, charm, weaken...). Everything that happened since your last turn is shown in a framed battle log. Abilities that cost more focus are always stronger.
+- **Battle info:**
+  - When you pick a target, each enemy shows your chance to hit it (for charm-type abilities, the chance it works).
+  - Every enemy announces its next move under its HP bar, for example `next: axe swing at Aria` or `next: TIDE OF SOULS - hits everyone`, so you can defend, heal or focus it first.
+- **Weaknesses and resistances:** a weak spot takes x1.5 damage, a resistance halves it.
+  - Undead are weak to radiant: Brother Tolm's lantern and the Last Rites.
+  - Wolves and thralls fear fire, and skeletons shatter under force.
+  - The target menu marks a `WEAK SPOT` before you attack.
+- **Loot and equipment:**
+  - Slots: weapon, armour and trinket. Rarities: common, rare (cyan) and legendary (yellow).
+  - Rare and legendary weapons carry an element (Flaming, Frostbitten, Blessed...), which turns your weapon hits into that damage type.
+  - Gear drops from fights, guardians and chests. You see it next to what you wear now, then equip it, bag it (8 slots) or leave it.
+  - Manage it from the character sheet, and sell spare gear at the merchant.
+- **Achievements:** 15 of them, such as "No blood on the bridge", "Kingslayer", "Iron will" and "Abyss walker". They're shown on the main menu and kept across games in `achievements.json`.
 - **Your choices carry forward.** For example, the signet you get on the road, a name you read on a tomb, or the old man you help can change the final boss fight.
 - **Status line** above every choice outside battle: your HP bar, your companion's HP, focus, potions and gold.
 - **Autosave** at the start of every chapter. If you die, choose Continue to retry that chapter.
@@ -79,4 +92,5 @@ Choose it from the main menu, or take your hero down after finishing the story.
 - `python crit_test.py`: checks the natural 20 / natural 1 rules.
 - `python3 pty_test.py` (Linux/macOS only): plays the map mode in a real pseudo-terminal and checks that the arrow keys and WASD move the hero.
 - `python balance.py 150`: a simple bot plays each difficulty and reports win rates by class.
+- `python features_test.py`: hit chances, enemy intentions, weaknesses, loot (equip/unequip restores stats exactly, bag limit, save/load) and achievements.
 - `python endless_test.py 20`: bot runs of the Endless Depths (depth reached per difficulty, story hero carried over, save/continue).
